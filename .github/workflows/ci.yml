@@ -1,0 +1,15 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: shoji-labs/infrastructure/.github/workflows/dotnet-ci.yml@main
+    # Matrix, platform costs and the macOS self-hosted runner rationale are
+    # documented in shoji-labs/infrastructure (README + workflow headers).
