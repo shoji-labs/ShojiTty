@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+    <!-- Bumped by release-please (generic updater): keep the marker on this line. -->
+    <Version>0.1.0</Version> <!-- x-release-please-version -->
+    <Authors>Oscar Calvo</Authors>
+    <Copyright>Copyright (C) 2026 Oscar Calvo</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+</Project>
