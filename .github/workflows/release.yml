@@ -30,5 +30,47 @@ jobs:
       # and to the organisation's GitHub Packages feed.
       publish-packages: true
       republish-tag: ${{ inputs.tag }}
-    secrets:
-      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+
+  # nuget.org's trusted publishing policy names this repository and this file,
+  # so the push is a job here and not in the shared workflow. No stored key:
+  # the run's identity is exchanged for one that lasts an hour.
+  # The packages are plain managed assemblies: the same ones serve Windows,
+  # Linux and macOS.
+  nuget-org:
+    name: Publish to nuget.org
+    needs: release
+    if: needs.release.outputs.tag_name != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag_name }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Pack
+        run: dotnet pack --configuration Release --output packages
+
+      - name: Sign in to nuget.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          # The nuget.org profile name that owns the policy (repository variable).
+          user: ${{ vars.NUGET_USER }}
+
+      # --skip-duplicate: a rerun must not fail on what it already pushed.
+      # nuget.org never lets a version be replaced or deleted, only unlisted.
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: >-
+          dotnet nuget push 'packages/*.nupkg'
+          --source https://api.nuget.org/v3/index.json
+          --api-key "$NUGET_API_KEY" --skip-duplicate
