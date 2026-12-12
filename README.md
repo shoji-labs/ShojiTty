@@ -3,6 +3,16 @@
 Libraries for console applications on .NET 8 and later, on Windows, Linux and
 macOS. None of them depends on PowerShell. PwrZTree is built on them.
 
+## What you can build
+
+PwrZTree, a file manager for the terminal, is built entirely on these
+libraries: overlapping windows, menus, the mouse, themes, and a live console
+inside a window.
+
+![A data viewer beside a live PowerShell console, each in its own window](https://raw.githubusercontent.com/shoji-labs/infrastructure/main/assets/shojitty/windows-and-console.png)
+
+![A Markdown document rendered in the terminal: headings, lists, a table, highlighted code](https://raw.githubusercontent.com/shoji-labs/infrastructure/main/assets/shojitty/markdown-viewer.png)
+
 | Package | What it is |
 | --- | --- |
 | `ShojiTty.Terminal` | Transactional VT output: record a frame, commit it with one write. Escape sequences stay out of application code. |
