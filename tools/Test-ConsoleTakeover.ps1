@@ -33,6 +33,9 @@ $relay = [Func[string, ShojiTty.Pty.PtyStartInfo]] {
     [ShojiTty.Pty.PtyStartInfo]::new($pwsh, [string[]]@('-NoProfile', '-NonInteractive', '-NoLogo', '-Command', "Add-Type -LiteralPath '$dll'; [ShojiTty.Pty.ConsoleRelay]::Run('$pipe')"))
 }.GetNewClosure()
 
+# The host has written through .NET's Console before the takeover (pwsh does when it shows progress,
+# which depends on how long a command took): its writer must still reach the terminal afterwards.
+[Console]::Out.Flush()
 $started = Get-Date
 $takeover = [ShojiTty.Pty.ConsoleTakeover]::Start($relay)
 Note ("started in {0:N0} ms; terminal {1}x{2}" -f ((Get-Date) - $started).TotalMilliseconds, $takeover.TerminalSize.Item1, $takeover.TerminalSize.Item2)
