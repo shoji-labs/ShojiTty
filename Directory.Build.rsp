@@ -1,13 +1,13 @@
-# Every build under this folder (dotnet build, test, pack; msbuild) runs with
-# the arguments PwrDev's build passes, and writes its logs to .vs at the root
-# (%MSBuildThisFileDirectory% is this file's folder, wherever the build starts):
+# Arguments for every build under this folder (dotnet build, test, pack; msbuild).
+# The logs go to .vs at the root (%MSBuildThisFileDirectory% is this file's
+# folder, wherever the build starts):
 #   build.log              everything, written as the build runs (its last line is what MSBuild is doing)
 #   build.err              errors only
 #   build.wrn              warnings only
 #   build.<stamp>.binlog   the binary log, one per build, for a replay or a log viewer
-# Only the binary log can carry the date and time ({} is MSBuild's own stamp):
-# a response file expands environment variables, and cmd's %DATE% and %TIME%
-# are not environment variables.
+# Only the binary log's name can carry the date and time: {} is MSBuild's own
+# stamp and the text loggers do not have it, and a response file expands
+# environment variables only, which cmd's %DATE% and %TIME% are not.
 -m
 -tl
 -clp:Verbosity=minimal
