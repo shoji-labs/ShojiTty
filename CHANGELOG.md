@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/shoji-labs/ShojiTty/compare/v0.3.1...v0.3.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* show an application built with ShojiTty in the package readme ([#19](https://github.com/shoji-labs/ShojiTty/issues/19)) ([2c8f0cb](https://github.com/shoji-labs/ShojiTty/commit/2c8f0cb8857689f10c796e0773f25ea9ecffeaa1))
+
 ## [0.3.1](https://github.com/shoji-labs/ShojiTty/compare/v0.3.0...v0.3.1) (2026-12-12)
 
 
