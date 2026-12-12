@@ -1,22 +1,39 @@
 # ShojiTty
 
-The console UI framework that PwrZTree was built on, extracted into its own
-repository.
+Libraries for console applications on .NET 8 and later, on Windows, Linux and
+macOS. None of them depends on PowerShell. PwrZTree is built on them.
 
-ShojiTty's controls: elements (the View in MVC), input dispatch (hit testing,
-logical focus), commands, themes, windows and generic controls. No PowerShell
-dependency: reusable, and testable by drawing into a Surface.
-
-The split into projects (mirroring their layout in the PwrZTree repository):
-
-| Project | Role |
+| Package | What it is |
 | --- | --- |
-| `ShojiTty.Terminal` | Console surfaces: cells, colours, drawing, input events. |
-| `ShojiTty.Controls` | Elements, input dispatch, commands, themes, windows, generic controls. |
-| `ShojiTty.Pty` | PTY hosting. |
-| `ShojiTty.Markdown` | Markdown rendering to a Surface. |
-| `ShojiTty.Syntax` | Syntax highlighting. |
-| `ShojiTty.Hosting` | Host integration (PowerShell surface plumbing). |
+| `ShojiTty.Terminal` | Transactional VT output: record a frame, commit it with one write. Escape sequences stay out of application code. |
+| `ShojiTty.Pty` | A portable pseudo console: run a program on ConPTY or a Unix pseudo terminal, read and write its VT streams. Pure C#. |
+| `ShojiTty.Controls` | The UI framework: element tree, layout, input dispatch, focus, commands, themes, windows, controls. |
+| `ShojiTty.Hosting` | The application host: terminal, UI thread, input thread, frames, resize. |
+| `ShojiTty.Markdown` | Markdown documents laid out for a console view. |
+| `ShojiTty.Syntax` | Source code colours from TextMate grammars. |
 
-Products like PwrZTree keep their own controls (`PwrZTree.Controls`,
-`PwrZTree.Widgets`) on top of this framework.
+`ShojiTty.Hosting` brings Terminal, Controls and Pty with it; start there for
+a full-screen application.
+
+## Layering
+
+Controls depends on Terminal only and never writes to the terminal: it draws
+into a surface, and the host puts frames on the wire. Terminal knows nothing
+of the UI. Tests enforce both.
+
+Terminal, Pty, Controls and Hosting compile ahead of time (`PublishAot`)
+without trimming warnings; keep them that way.
+
+## Build
+
+```powershell
+dotnet build   # warnings are errors
+dotnet test
+dotnet pack    # the six packages
+```
+
+## Releases
+
+Pull request titles follow Conventional Commits; release-please turns them
+into a release, and each release pushes the packages, all at the repository's
+version, to the organisation's GitHub Packages feed.

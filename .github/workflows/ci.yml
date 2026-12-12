@@ -11,5 +11,8 @@ permissions:
 jobs:
   ci:
     uses: shoji-labs/infrastructure/.github/workflows/dotnet-ci.yml@main
+    with:
+      # A package that no longer packs fails here.
+      pack: true
     # Matrix, platform costs and the macOS self-hosted runner rationale are
     # documented in shoji-labs/infrastructure (README + workflow headers).

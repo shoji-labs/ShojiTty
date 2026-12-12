@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    ShojiTty's controls: elements (the View in MVC), input dispatch (hit
+    testing, logical focus), commands, themes, windows and generic controls.
+    No PowerShell dependency: reusable, and testable by drawing into a
+    Surface. See PwrZTree's CLAUDE.md, "ShojiTty", "Model-View-Controller" and "Input
+    dispatch".
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>ShojiTty.Controls</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>true</IsPackable>
+    <PackageId>ShojiTty.Controls</PackageId>
+    <Description>A console UI framework for .NET: an element tree with layout, input dispatch (hit testing, logical focus), commands, themes, windows and generic controls. Draws into a surface and never writes to the terminal itself, so it is testable without one.</Description>
+    <PackageTags>terminal;tui;console;ui;controls;widgets</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
+    <InternalsVisibleTo Include="ShojiTty.Controls.Tests" />
+  </ItemGroup>
+
+</Project>

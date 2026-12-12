@@ -13,7 +13,11 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  packages: write
 
 jobs:
   release:
     uses: shoji-labs/infrastructure/.github/workflows/dotnet-release.yml@main
+    with:
+      # Each release pushes the packages to the organisation's GitHub Packages feed.
+      publish-packages: true

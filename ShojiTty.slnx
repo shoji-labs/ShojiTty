@@ -1,4 +1,18 @@
 <Solution>
-  <Folder Name="/src/" />
-  <Folder Name="/tests/" />
+  <Folder Name="/src/">
+    <Project Path="src/ShojiTty.Controls/ShojiTty.Controls.csproj" />
+    <Project Path="src/ShojiTty.Hosting/ShojiTty.Hosting.csproj" />
+    <Project Path="src/ShojiTty.Markdown/ShojiTty.Markdown.csproj" />
+    <Project Path="src/ShojiTty.Pty/ShojiTty.Pty.csproj" />
+    <Project Path="src/ShojiTty.Syntax/ShojiTty.Syntax.csproj" />
+    <Project Path="src/ShojiTty.Terminal/ShojiTty.Terminal.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ShojiTty.Controls.Tests/ShojiTty.Controls.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Hosting.Tests/ShojiTty.Hosting.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Markdown.Tests/ShojiTty.Markdown.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Pty.Tests/ShojiTty.Pty.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Syntax.Tests/ShojiTty.Syntax.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Terminal.Tests/ShojiTty.Terminal.Tests.csproj" />
+  </Folder>
 </Solution>

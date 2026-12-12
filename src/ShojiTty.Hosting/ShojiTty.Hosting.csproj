@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The host of a full-screen console application: the terminal, the UI
+    thread, the input thread, frames drawn on idle, the window's size
+    followed. Built on ShojiTty.Terminal (it writes) and ShojiTty.Controls
+    (it lays out and draws), which never writes to the terminal itself.
+    No PowerShell dependency. See PwrZTree's CLAUDE.md, "The Application".
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>ShojiTty.Hosting</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>true</IsPackable>
+    <PackageId>ShojiTty.Hosting</PackageId>
+    <Description>The host of a full-screen console application for .NET: owns the terminal, the UI thread and the input thread, draws frames on idle and follows the size of the window. Built on ShojiTty.Terminal and ShojiTty.Controls.</Description>
+    <PackageTags>terminal;tui;console;application;host</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
+    <ProjectReference Include="..\ShojiTty.Controls\ShojiTty.Controls.csproj" />
+    <ProjectReference Include="..\ShojiTty.Pty\ShojiTty.Pty.csproj" />
+    <InternalsVisibleTo Include="ShojiTty.Hosting.Tests" />
+  </ItemGroup>
+
+</Project>
