@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/shoji-labs/ShojiTty/compare/v0.3.0...v0.3.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* name Shoji Labs as the copyright holder ([#16](https://github.com/shoji-labs/ShojiTty/issues/16)) ([cff6abb](https://github.com/shoji-labs/ShojiTty/commit/cff6abb632af89d7d87589f671ad1558d1517f9b))
+
 ## [0.3.0](https://github.com/shoji-labs/ShojiTty/compare/v0.2.0...v0.3.0) (2026-12-12)
 
 
