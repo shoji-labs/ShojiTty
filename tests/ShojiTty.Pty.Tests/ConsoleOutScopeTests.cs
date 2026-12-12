@@ -6,12 +6,13 @@ namespace ShojiTty.Pty.Tests;
 /// Console.Out and Console.Error belong to the whole process: these tests
 /// change them, so they run one at a time and apart from the others.
 /// </summary>
-[Collection(nameof(ConsoleOutputScopeTests))]
-[CollectionDefinition(nameof(ConsoleOutputScopeTests), DisableParallelization = true)]
-public class ConsoleOutputScopeTests
+[Collection(nameof(ConsoleOutScopeTests))]
+[CollectionDefinition(nameof(ConsoleOutScopeTests), DisableParallelization = true)]
+public class ConsoleOutScopeTests
 {
     private const string ToOut = "to out";
     private const string ToError = "to error";
+    private const string AfterInner = "after the inner scope";
 
     [Fact]
     public void Console_writes_to_the_writers_it_is_given_and_they_stay_open()
@@ -19,11 +20,7 @@ public class ConsoleOutputScopeTests
         using var output = new StringWriter();
         using var error = new StringWriter();
 
-        using (new ConsoleOutputScope(output, error))
-        {
-            Console.Out.Write(ToOut);
-            Console.Error.Write(ToError);
-        }
+        WriteInScope(output, error);
 
         Assert.Equal(ToOut, output.ToString());
         Assert.Equal(ToError, error.ToString());
@@ -36,11 +33,7 @@ public class ConsoleOutputScopeTests
         using var output = new MemoryStream();
         using var error = new MemoryStream();
 
-        using (new ConsoleOutputScope(output, error))
-        {
-            Console.Out.Write(ToOut);
-            Console.Error.Write(ToError);
-        }
+        WriteInScope(output, error);
 
         Assert.Equal(ToOut, Encoding.UTF8.GetString(output.ToArray()));
         Assert.Equal(ToError, Encoding.UTF8.GetString(error.ToArray()));
@@ -54,11 +47,7 @@ public class ConsoleOutputScopeTests
         var outBefore = Console.Out;
         var errorBefore = Console.Error;
 
-        using (ConsoleOutputScope.OnStandardHandles())
-        {
-            Assert.NotSame(outBefore, Console.Out);
-            Assert.NotSame(errorBefore, Console.Error);
-        }
+        ReplaceWithTheDefault(outBefore, errorBefore);
 
         Assert.Same(outBefore, Console.Out);
         Assert.Same(errorBefore, Console.Error);
@@ -69,18 +58,33 @@ public class ConsoleOutputScopeTests
     {
         using var outer = new StringWriter();
         using var inner = new StringWriter();
+        using var scope = new ConsoleOutScope(outer, outer);
 
-        using (new ConsoleOutputScope(outer, outer))
-        {
-            using (new ConsoleOutputScope(inner, inner))
-            {
-                Console.Out.Write(ToOut);
-            }
+        WriteInScope(inner, inner);
+        Console.Out.Write(AfterInner);
 
-            Console.Out.Write(ToError);
-        }
+        Assert.Equal(ToOut + ToError, inner.ToString());
+        Assert.Equal(AfterInner, outer.ToString());
+    }
 
-        Assert.Equal(ToOut, inner.ToString());
-        Assert.Equal(ToError, outer.ToString());
+    private static void WriteInScope(TextWriter output, TextWriter error)
+    {
+        using var scope = new ConsoleOutScope(output, error);
+        Console.Out.Write(ToOut);
+        Console.Error.Write(ToError);
+    }
+
+    private static void WriteInScope(Stream output, Stream error)
+    {
+        using var scope = new ConsoleOutScope(output, error);
+        Console.Out.Write(ToOut);
+        Console.Error.Write(ToError);
+    }
+
+    private static void ReplaceWithTheDefault(TextWriter outBefore, TextWriter errorBefore)
+    {
+        using var scope = new ConsoleOutScope();
+        Assert.NotSame(outBefore, Console.Out);
+        Assert.NotSame(errorBefore, Console.Error);
     }
 }

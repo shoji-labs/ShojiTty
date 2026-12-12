@@ -79,9 +79,9 @@ Note 'back: Write-Host returned'
 if ($IsWindows) { cmd.exe /c echo BACK-NATIVE } else { /bin/sh -c 'echo BACK-NATIVE' }
 Note "back: native returned $LASTEXITCODE"
 # The writer Console made before the takeover is on a handle the takeover killed: a write goes
-# through a ConsoleOutputScope, which puts that writer back when it ends.
+# through a ConsoleOutScope, which puts that writer back when it ends.
 $before = [Console]::Out
-$scope = [ShojiTty.Pty.ConsoleOutputScope]::OnStandardHandles()
+$scope = [ShojiTty.Pty.ConsoleOutScope]::new()
 try { [Console]::Out.WriteLine('BACK-CONSOLE') } finally { $scope.Dispose() }
 Note ("back: Console.Out restored={0}" -f [object]::ReferenceEquals($before, [Console]::Out))
 Note 'host works'

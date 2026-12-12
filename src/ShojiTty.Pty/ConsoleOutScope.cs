@@ -7,10 +7,8 @@ namespace ShojiTty.Pty;
 /// write somewhere else. Disposing puts back the writers that were there
 /// before. Always in a <c>using</c>:
 /// <code>
-/// using (ConsoleOutputScope.OnStandardHandles())
-/// {
-///     Console.Out.WriteLine("reaches the console the process is on");
-/// }
+/// using var scope = new ConsoleOutScope();
+/// Console.Out.WriteLine("reaches the console the process is on");
 /// </code>
 /// </summary>
 /// <remarks>
@@ -20,18 +18,21 @@ namespace ShojiTty.Pty;
 /// kills those handles, and a write through them fails with "The handle is
 /// invalid" from then on, back on the first console too (measured: pwsh,
 /// which makes its writer when it draws progress). Code that writes through
-/// Console after such a move does it inside
-/// <see cref="OnStandardHandles"/>.
+/// Console after such a move does it inside a scope made with no arguments.
 /// </remarks>
-public sealed class ConsoleOutputScope : IDisposable
+public sealed class ConsoleOutScope : IDisposable
 {
     private readonly TextWriter _previousOut = Console.Out;
     private readonly TextWriter _previousError = Console.Error;
     private readonly TextWriter[] _opened; // the writers this scope made, closed with it
 
-    /// <summary>Console writes to these writers. They are the caller's: the scope does not close them.</summary>
-    public ConsoleOutputScope(TextWriter output, TextWriter error)
-        : this(output, error, [])
+    /// <summary>
+    /// The default: Console writes to the process's standard output and error
+    /// handles as they are now (the console the process is on, or where they
+    /// are redirected to).
+    /// </summary>
+    public ConsoleOutScope()
+        : this(Open(Console.OpenStandardOutput(), leaveOpen: false), Open(Console.OpenStandardError(), leaveOpen: false))
     {
     }
 
@@ -39,17 +40,23 @@ public sealed class ConsoleOutputScope : IDisposable
     /// Console writes to these streams, in the console's encoding, every write
     /// sent at once. They are the caller's: the scope does not close them.
     /// </summary>
-    public ConsoleOutputScope(Stream output, Stream error)
+    public ConsoleOutScope(Stream output, Stream error)
         : this(Open(output, leaveOpen: true), Open(error, leaveOpen: true))
     {
     }
 
-    private ConsoleOutputScope(StreamWriter output, StreamWriter error)
+    /// <summary>Console writes to these writers. They are the caller's: the scope does not close them.</summary>
+    public ConsoleOutScope(TextWriter output, TextWriter error)
+        : this(output, error, [])
+    {
+    }
+
+    private ConsoleOutScope(StreamWriter output, StreamWriter error)
         : this(output, error, [output, error])
     {
     }
 
-    private ConsoleOutputScope(TextWriter output, TextWriter error, TextWriter[] opened)
+    private ConsoleOutScope(TextWriter output, TextWriter error, TextWriter[] opened)
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
@@ -57,14 +64,6 @@ public sealed class ConsoleOutputScope : IDisposable
         Console.SetOut(output);
         Console.SetError(error);
     }
-
-    /// <summary>
-    /// The default: Console writes to the process's standard output and error
-    /// handles as they are now (the console the process is on, or where they
-    /// are redirected to).
-    /// </summary>
-    public static ConsoleOutputScope OnStandardHandles() =>
-        new(Open(Console.OpenStandardOutput(), leaveOpen: false), Open(Console.OpenStandardError(), leaveOpen: false));
 
     /// <summary>Gives Console the writers it had before, and closes those this scope made.</summary>
     public void Dispose()
