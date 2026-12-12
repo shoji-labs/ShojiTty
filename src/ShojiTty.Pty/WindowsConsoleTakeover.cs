@@ -182,19 +182,16 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
         SetStdHandle(StdOutput, output);
         SetStdHandle(StdError, output);
         SetStdHandle(StdInput, input);
-        ReopenConsoleWriters();
+        // Console gets writers on the handles just set; those of the console left are closed after.
+        var left = s_writers;
+        s_writers = new ConsoleWriters();
+        left?.Dispose();
     }
 
-    // .NET's Console keeps the writers it made on the standard handles of the
-    // console just left, and those handles died with FreeConsole: a host that
-    // wrote through Console.Out before a switch (pwsh, drawing progress) got
-    // "The handle is invalid" on its next write (measured). New writers on
-    // the handles just set, the way Console makes its own.
-    private static void ReopenConsoleWriters()
-    {
-        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding) { AutoFlush = true });
-        Console.SetError(new StreamWriter(Console.OpenStandardError(), Console.OutputEncoding) { AutoFlush = true });
-    }
+    // Console.Out and Console.Error on the console the process is on. The last
+    // ones, on the real console, live as long as the process: it goes on
+    // writing there after the takeover ends.
+    private static ConsoleWriters? s_writers;
 
     // The relay's messages: typed input to TerminalInput, sizes to TerminalSize.
     private void ReadBack()
