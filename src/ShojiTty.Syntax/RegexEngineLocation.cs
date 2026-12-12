@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using static ShojiTty.Syntax.NativeMethods;
 
 namespace ShojiTty.Syntax;
 
@@ -61,11 +62,9 @@ internal static unsafe class RegexEngineLocation
 
     private static string? WindowsModulePath(nint address)
     {
-        // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT (libloaderapi.h).
-        const uint fromAddressUnchangedRefCount = 0x4 | 0x2;
         // The longest path Windows gives, in UTF-16 units.
         const int maxPathUnits = 32_768;
-        if (!GetModuleHandleExW(fromAddressUnchangedRefCount, address, out var module))
+        if (!GetModuleHandleExW(FromAddressUnchangedRefCount, address, out var module))
         {
             return null;
         }
@@ -80,24 +79,4 @@ internal static unsafe class RegexEngineLocation
 
     private static string? UnixModulePath(nint address) =>
         dladdr(address, out var info) != 0 ? Marshal.PtrToStringUTF8(info.FileName) : null;
-
-    // Dl_info (dlfcn.h): the file the address belongs to comes first.
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DlInfo
-    {
-        public nint FileName;
-        public nint FileBase;
-        public nint SymbolName;
-        public nint SymbolAddress;
-    }
-
-    [DllImport("kernel32", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetModuleHandleExW(uint flags, nint address, out nint module);
-
-    [DllImport("kernel32", SetLastError = true)]
-    private static extern uint GetModuleFileNameW(nint module, char* fileName, uint size);
-
-    [DllImport("libc")]
-    private static extern int dladdr(nint address, out DlInfo info);
 }
