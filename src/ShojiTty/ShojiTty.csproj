@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The package that carries the others: no assembly of its own, only a
+    dependency on each of the six libraries at this release's version.
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <PackageId>ShojiTty</PackageId>
+    <Description>Everything in ShojiTty for console applications on .NET: this package has no code of its own and brings ShojiTty.Terminal, ShojiTty.Pty, ShojiTty.Controls, ShojiTty.Hosting, ShojiTty.Markdown and ShojiTty.Syntax with it.</Description>
+    <PackageTags>terminal;tui;console;vt;controls;markdown;syntax-highlighting</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- NU5128: dependencies per framework but no lib folder, which is what such a package is. -->
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
+    <ProjectReference Include="..\ShojiTty.Pty\ShojiTty.Pty.csproj" />
+    <ProjectReference Include="..\ShojiTty.Controls\ShojiTty.Controls.csproj" />
+    <ProjectReference Include="..\ShojiTty.Hosting\ShojiTty.Hosting.csproj" />
+    <ProjectReference Include="..\ShojiTty.Markdown\ShojiTty.Markdown.csproj" />
+    <ProjectReference Include="..\ShojiTty.Syntax\ShojiTty.Syntax.csproj" />
+  </ItemGroup>
+
+</Project>

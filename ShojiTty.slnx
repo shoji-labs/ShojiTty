@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/ShojiTty/ShojiTty.csproj" />
     <Project Path="src/ShojiTty.Controls/ShojiTty.Controls.csproj" />
     <Project Path="src/ShojiTty.Hosting/ShojiTty.Hosting.csproj" />
     <Project Path="src/ShojiTty.Markdown/ShojiTty.Markdown.csproj" />
