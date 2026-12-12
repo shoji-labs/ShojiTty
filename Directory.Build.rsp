@@ -1,0 +1,10 @@
+# Every build under this folder (dotnet build, test, pack; msbuild) also writes
+# its logs to .vs, the way PwrDev's build does:
+#   build.log     everything, written as the build runs (its last line is what MSBuild is doing)
+#   build.err     errors only
+#   build.wrn     warnings only
+#   build.binlog  the binary log, for a replay or a log viewer
+-bl:LogFile=%MSBuildThisFileDirectory%.vs/build.binlog
+-flp:LogFile=%MSBuildThisFileDirectory%.vs/build.log;Verbosity=diagnostic
+-flp2:LogFile=%MSBuildThisFileDirectory%.vs/build.err;errorsonly
+-flp3:LogFile=%MSBuildThisFileDirectory%.vs/build.wrn;warningsonly
