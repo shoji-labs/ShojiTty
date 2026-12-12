@@ -11,5 +11,16 @@
     <Authors>Oscar Calvo</Authors>
     <Copyright>Copyright (C) 2026 Oscar Calvo</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- GitHub Packages ties a package to the repository named here, whose token pushes it. -->
+    <RepositoryUrl>https://github.com/shoji-labs/ShojiTty</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/shoji-labs/ShojiTty</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The libraries under src/ are the packages; each says so itself. -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
+
+  <!-- The page a feed shows for each package: the repository's own readme. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="README.md" Visible="false" />
+  </ItemGroup>
 </Project>

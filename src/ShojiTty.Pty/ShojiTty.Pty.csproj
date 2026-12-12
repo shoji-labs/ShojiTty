@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A portable pseudo console for .NET: run a program as if in a terminal, and
+    read and write its VT stream. ConPTY on Windows, posix_openpt +
+    posix_spawn on Linux and macOS. Pure C#: no native binaries shipped, only
+    calls into what the OS already has. Independent of PwrZTree and
+    PowerShell, and shipped as its own NuGet package. See PwrZTree's CLAUDE.md,
+    "ShojiTty.Pty".
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>ShojiTty.Pty</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>true</IsPackable>
+    <PackageId>ShojiTty.Pty</PackageId>
+    <Description>A portable pseudo console for .NET: start a program on ConPTY (Windows) or a Unix pseudo terminal (Linux, macOS), read its output and write its input as VT streams, resize it, wait for its exit code. Pure C#, no native binaries.</Description>
+    <PackageTags>pty;conpty;pseudoconsole;terminal;vt;console</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ShojiTty.Pty.Tests" />
+  </ItemGroup>
+
+</Project>
