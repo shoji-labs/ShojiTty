@@ -53,7 +53,7 @@ public class ConsoleTakeoverTests
         };
         using var timeout = new CancellationTokenSource(Patience);
         using var pty = PseudoConsole.Start(terminal);
-        var shown = new StringBuilder();
+        var shown = new Transcript();
         var reading = Task.Run(async () =>
         {
             var buffer = new byte[4096];
@@ -64,12 +64,19 @@ public class ConsoleTakeoverTests
             }
         });
 
-        await pty.WaitForExitAsync(timeout.Token);
+        var exitCode = await pty.WaitForExitAsync(timeout.Token);
         if (OperatingSystem.IsWindows())
         {
-            const int lastFrameMilliseconds = 300;
-            await Task.Delay(lastFrameMilliseconds, timeout.Token); // ConPTY flushes its last frame after the program ends
-            pty.Dispose();                                          // and only ends the stream when closed
+            // ConPTY writes its last frame some time after the program ends, and only ends the
+            // stream when closed: closed once the last thing the script writes has arrived.
+            var lastWritten = "BACK-CONSOLE";
+            var poll = TimeSpan.FromMilliseconds(50);
+            while (exitCode == 0 && !shown.ToString().Contains(lastWritten, StringComparison.Ordinal) && !timeout.IsCancellationRequested)
+            {
+                await Task.Delay(poll);
+            }
+
+            pty.Dispose();
         }
 
         await reading.WaitAsync(timeout.Token);
@@ -79,8 +86,10 @@ public class ConsoleTakeoverTests
         Assert.Contains($"terminal {terminalColumns}x{terminalRows}", report, StringComparison.Ordinal); // the real terminal's size, through the takeover
         Assert.Contains("START=True", report, StringComparison.Ordinal);                                // Process.Start with inherited handles landed there
         Assert.Contains("SIZE80x25=True", report, StringComparison.Ordinal);                            // and saw the hosted console's size
-        Assert.Contains("host works", report, StringComparison.Ordinal);
         var terminalText = shown.ToString();
+        // xUnit cuts a long string short: a failure here shows everything the script and the terminal said.
+        var story = $"exit code {exitCode}\nreport:\n{report}\nterminal:\n{terminalText}";
+        Assert.True(report.Contains("host works", StringComparison.Ordinal), story);
         Assert.Contains("BACK-NATIVE", terminalText, StringComparison.Ordinal);   // a native program writes to the terminal again
         Assert.Contains("BACK-CONSOLE", terminalText, StringComparison.Ordinal);  // and so does Console.Out
         Assert.DoesNotContain("CHILD-PROCESS-START", terminalText, StringComparison.Ordinal); // what ran on the hosted console never reached it
