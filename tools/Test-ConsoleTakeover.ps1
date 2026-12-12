@@ -33,6 +33,9 @@ $relay = [Func[string, ShojiTty.Pty.PtyStartInfo]] {
     [ShojiTty.Pty.PtyStartInfo]::new($pwsh, [string[]]@('-NoProfile', '-NonInteractive', '-NoLogo', '-Command', "Add-Type -LiteralPath '$dll'; [ShojiTty.Pty.ConsoleRelay]::Run('$pipe')"))
 }.GetNewClosure()
 
+# The host has written through .NET's Console before the takeover (pwsh does when it shows progress,
+# which depends on how long a command took): its writer must still reach the terminal afterwards.
+[Console]::Out.Flush()
 $started = Get-Date
 $takeover = [ShojiTty.Pty.ConsoleTakeover]::Start($relay)
 Note ("started in {0:N0} ms; terminal {1}x{2}" -f ((Get-Date) - $started).TotalMilliseconds, $takeover.TerminalSize.Item1, $takeover.TerminalSize.Item2)
@@ -72,9 +75,14 @@ $takeover.Dispose()
 Note 'disposed: back on the real terminal'
 Write-Host 'BACK: Write-Host from the host'
 Note 'back: Write-Host returned'
-# Natives and Console.Out use the standard handles: they must be the real terminal's again.
+# Natives use the standard handles: they must be the real terminal's again.
 if ($IsWindows) { cmd.exe /c echo BACK-NATIVE } else { /bin/sh -c 'echo BACK-NATIVE' }
 Note "back: native returned $LASTEXITCODE"
-[Console]::Out.WriteLine('BACK-CONSOLE')
+# The writer Console made before the takeover is on a handle the takeover killed: a write goes
+# through a ConsoleWriters scope, which puts that writer back when it ends.
+$before = [Console]::Out
+$writers = [ShojiTty.Pty.ConsoleWriters]::new()
+try { [Console]::Out.WriteLine('BACK-CONSOLE') } finally { $writers.Dispose() }
+Note ("back: Console.Out restored={0}" -f [object]::ReferenceEquals($before, [Console]::Out))
 Note 'host works'
 Start-Sleep -Seconds $Hold
