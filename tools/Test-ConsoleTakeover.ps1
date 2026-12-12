@@ -75,9 +75,14 @@ $takeover.Dispose()
 Note 'disposed: back on the real terminal'
 Write-Host 'BACK: Write-Host from the host'
 Note 'back: Write-Host returned'
-# Natives and Console.Out use the standard handles: they must be the real terminal's again.
+# Natives use the standard handles: they must be the real terminal's again.
 if ($IsWindows) { cmd.exe /c echo BACK-NATIVE } else { /bin/sh -c 'echo BACK-NATIVE' }
 Note "back: native returned $LASTEXITCODE"
-[Console]::Out.WriteLine('BACK-CONSOLE')
+# The writer Console made before the takeover is on a handle the takeover killed: a write goes
+# through a ConsoleWriters scope, which puts that writer back when it ends.
+$before = [Console]::Out
+$writers = [ShojiTty.Pty.ConsoleWriters]::new()
+try { [Console]::Out.WriteLine('BACK-CONSOLE') } finally { $writers.Dispose() }
+Note ("back: Console.Out restored={0}" -f [object]::ReferenceEquals($before, [Console]::Out))
 Note 'host works'
 Start-Sleep -Seconds $Hold

@@ -182,16 +182,7 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
         SetStdHandle(StdOutput, output);
         SetStdHandle(StdError, output);
         SetStdHandle(StdInput, input);
-        // Console gets writers on the handles just set; those of the console left are closed after.
-        var left = s_writers;
-        s_writers = new ConsoleWriters();
-        left?.Dispose();
     }
-
-    // Console.Out and Console.Error on the console the process is on. The last
-    // ones, on the real console, live as long as the process: it goes on
-    // writing there after the takeover ends.
-    private static ConsoleWriters? s_writers;
 
     // The relay's messages: typed input to TerminalInput, sizes to TerminalSize.
     private void ReadBack()
