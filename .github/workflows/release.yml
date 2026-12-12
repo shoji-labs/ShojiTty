@@ -9,6 +9,13 @@ name: Release
 on:
   push:
     branches: [main]
+  # Publishes the packages of a release that already exists, and nothing else.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag whose packages to publish again, for example v0.1.0.'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -19,5 +26,9 @@ jobs:
   release:
     uses: shoji-labs/infrastructure/.github/workflows/dotnet-release.yml@main
     with:
-      # Each release pushes the packages to the organisation's GitHub Packages feed.
+      # Each release pushes the packages to nuget.org, where they are public,
+      # and to the organisation's GitHub Packages feed.
       publish-packages: true
+      republish-tag: ${{ inputs.tag }}
+    secrets:
+      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}

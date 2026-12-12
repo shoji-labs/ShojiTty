@@ -36,4 +36,5 @@ dotnet pack    # the six packages
 
 Pull request titles follow Conventional Commits; release-please turns them
 into a release, and each release pushes the packages, all at the repository's
-version, to the organisation's GitHub Packages feed.
+version, to [nuget.org](https://www.nuget.org/packages?q=ShojiTty), where
+they are public, and to the organisation's GitHub Packages feed.
