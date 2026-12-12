@@ -17,6 +17,9 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <!-- The libraries under src/ are the packages; each says so itself. -->
     <IsPackable>false</IsPackable>
+    <!-- Each package comes with a symbol package (.snupkg) for nuget.org's symbol server. -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
 
   <!-- The page a feed shows for each package: the repository's own readme. -->

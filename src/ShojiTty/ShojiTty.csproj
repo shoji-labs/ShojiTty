@@ -11,6 +11,8 @@
     <Description>Everything in ShojiTty for console applications on .NET: this package has no code of its own and brings ShojiTty.Terminal, ShojiTty.Pty, ShojiTty.Controls, ShojiTty.Hosting, ShojiTty.Markdown and ShojiTty.Syntax with it.</Description>
     <PackageTags>terminal;tui;console;vt;controls;markdown;syntax-highlighting</PackageTags>
     <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- No assembly, so no symbols either. -->
+    <IncludeSymbols>false</IncludeSymbols>
     <!-- NU5128: dependencies per framework but no lib folder, which is what such a package is. -->
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
