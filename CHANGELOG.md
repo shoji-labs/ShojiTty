@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/shoji-labs/ShojiTty/compare/v0.3.2...v0.3.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* give programs a way to write through Console after a console takeover ([#21](https://github.com/shoji-labs/ShojiTty/issues/21)) ([3822cf7](https://github.com/shoji-labs/ShojiTty/commit/3822cf79ec81f577976fa01f7c5a77e133470713))
+
 ## [0.3.2](https://github.com/shoji-labs/ShojiTty/compare/v0.3.1...v0.3.2) (2026-12-12)
 
 
