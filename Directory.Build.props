@@ -8,7 +8,7 @@
     <Deterministic>true</Deterministic>
     <!-- Bumped by release-please (generic updater): keep the marker on this line. -->
     <Version>0.2.0</Version> <!-- x-release-please-version -->
-    <Authors>Oscar Calvo</Authors>
+    <Authors>ShojiLabs</Authors>
     <Copyright>Copyright (C) 2026 Oscar Calvo</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <!-- GitHub Packages ties a package to the repository named here, whose token pushes it. -->
