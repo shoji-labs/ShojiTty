@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/shoji-labs/ShojiTty/compare/v0.3.3...v0.4.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* ConsoleWriters is removed; new ConsoleWriters() becomes new ConsoleOutScope().
+
+### Features
+
+* let a Console output scope write to any streams, with the standard handles as its default ([#23](https://github.com/shoji-labs/ShojiTty/issues/23)) ([4b819e1](https://github.com/shoji-labs/ShojiTty/commit/4b819e1497f240e73b463e8c395a351a4d3c9475))
+
 ## [0.3.3](https://github.com/shoji-labs/ShojiTty/compare/v0.3.2...v0.3.3) (2026-12-12)
 
 
