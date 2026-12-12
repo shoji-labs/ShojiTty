@@ -53,17 +53,28 @@ $size = [Diagnostics.ProcessStartInfo]::new($pwsh)
 foreach ($a in '-NoProfile', '-Command', 'Write-Host ("CHILD-SIZE {0}x{1}" -f $Host.UI.RawUI.WindowSize.Width, $Host.UI.RawUI.WindowSize.Height)') { $size.ArgumentList.Add($a) }
 $size.UseShellExecute = $false
 [Diagnostics.Process]::Start($size).WaitForExit()
-Start-Sleep -Milliseconds 800
-$all = [Text.Encoding]::UTF8.GetString($sink.ToArray())
+# What the children wrote arrives through the hosted console some time after they end: wait for the
+# last of it. The sink is being written on another thread, so it is read without resizing or copying
+# it (GetBuffer), and read again until the text is there.
+$caughtBy = (Get-Date).AddSeconds(20)
+do {
+    $caught = $sink.GetBuffer()
+    $all = [Text.Encoding]::UTF8.GetString($caught, 0, [Math]::Min($sink.Length, $caught.Length))
+    if ($all -match 'CHILD-SIZE \d+x\d+') { break }
+    Start-Sleep -Milliseconds 50
+} while ((Get-Date) -lt $caughtBy)
 Note ("console caught: START={0} SIZE80x25={1} TTY={2} NO-TTY={3}" -f $all.Contains('CHILD-PROCESS-START'), $all.Contains('CHILD-SIZE 80x25'), $all.Contains('CHILD-TTY'), $all.Contains('CHILD-NO-TTY'))
 Draw "takeover: children ran on the hosted console (see the log)`r`n"
 
 # Typed at the real terminal: arrives through TerminalInput (pressing a key is not possible here; report how many bytes are waiting).
+Note 'disposing'
 $takeover.Dispose()
 Note 'disposed: back on the real terminal'
 Write-Host 'BACK: Write-Host from the host'
+Note 'back: Write-Host returned'
 # Natives and Console.Out use the standard handles: they must be the real terminal's again.
 if ($IsWindows) { cmd.exe /c echo BACK-NATIVE } else { /bin/sh -c 'echo BACK-NATIVE' }
+Note "back: native returned $LASTEXITCODE"
 [Console]::Out.WriteLine('BACK-CONSOLE')
 Note 'host works'
 Start-Sleep -Seconds $Hold

@@ -18,7 +18,9 @@ public class PseudoConsoleTests
     // whileRunning is given what it has written so far, to wait for the program
     // to get somewhere before acting on it: a fixed delay is a guess a busy
     // machine proves wrong.
-    private static async Task<(string Output, int Code)> RunAsync(PseudoConsole pty, Func<Transcript, Task>? whileRunning = null)
+    // On Windows the console is closed once `expected` has arrived: ConPTY
+    // writes its last frame some time after the program ends.
+    private static async Task<(string Output, int Code)> RunAsync(PseudoConsole pty, string expected, Func<Transcript, Task>? whileRunning = null)
     {
         using var timeout = new CancellationTokenSource(Patience);
         var written = new Transcript();
@@ -31,8 +33,8 @@ public class PseudoConsoleTests
         var code = await pty.WaitForExitAsync(timeout.Token);
         if (OperatingSystem.IsWindows())
         {
-            await Task.Delay(300, timeout.Token); // ConPTY flushes its last frame after the program ends
-            pty.Dispose();                         // and only ends the stream when closed
+            await WaitForAsync(() => written.ToString().Contains(expected, StringComparison.Ordinal));
+            pty.Dispose(); // ConPTY only ends the stream when closed
         }
 
         await reading.WaitAsync(timeout.Token);
@@ -59,34 +61,12 @@ public class PseudoConsoleTests
         }
     }
 
-    // What the program has written so far: appended by the reading task, looked at by the test.
-    private sealed class Transcript
-    {
-        private readonly StringBuilder _text = new();
-
-        public void Append(string more)
-        {
-            lock (_text)
-            {
-                _text.Append(more);
-            }
-        }
-
-        public override string ToString()
-        {
-            lock (_text)
-            {
-                return _text.ToString();
-            }
-        }
-    }
-
     [Fact]
     public async Task A_program_writes_to_the_console_and_its_exit_code_comes_back()
     {
         using var pty = PseudoConsole.Start(Shell("echo hello-pty& exit 3", "echo hello-pty; exit 3"));
 
-        var (output, code) = await RunAsync(pty);
+        var (output, code) = await RunAsync(pty, "hello-pty");
 
         Assert.Contains("hello-pty", output, StringComparison.Ordinal);
         Assert.Equal(3, code);
@@ -97,11 +77,8 @@ public class PseudoConsoleTests
     {
         using var pty = PseudoConsole.Start(Shell("set /p X=& call echo got:%X%", "read x; echo got:$x"));
 
-        var (output, _) = await RunAsync(pty, async _ =>
-        {
-            await Task.Delay(500);
-            await pty.Input.WriteAsync("abc\r"u8.ToArray());
-        });
+        // Typed before the program reads: the console keeps it until it does.
+        var (output, _) = await RunAsync(pty, "got:abc", async _ => await pty.Input.WriteAsync("abc\r"u8.ToArray()));
 
         Assert.Contains("got:abc", output, StringComparison.Ordinal);
     }
@@ -109,19 +86,29 @@ public class PseudoConsoleTests
     [Fact]
     public async Task The_program_sees_the_console_size_and_its_changes()
     {
-        var unix = "stty size; read x; stty size";
-        var windows = "mode con& set /p X=& mode con";
+        // The size again after every Enter: the test presses Enter until the new size shows.
+        var unix = "stty size; while read x; do stty size; done";
+        var windows = "mode con& for /l %i in (1,1,1000) do @(set /p X=& mode con)";
         using var pty = PseudoConsole.Start(Shell(windows, unix, columns: 60, rows: 20));
 
         var firstSize = OperatingSystem.IsWindows() ? @"Columns:\s+60" : "20 60";
+        var newSize = OperatingSystem.IsWindows() ? @"Columns:\s+100" : "30 100";
 
-        var (output, _) = await RunAsync(pty, async written =>
+        var (output, _) = await RunAsync(pty, string.Empty, async written =>
         {
             // Resized before the program printed its first size, it would print the new one twice.
             await WaitForAsync(() => Regex.IsMatch(written.ToString(), firstSize));
             pty.Resize(100, 30);
-            await Task.Delay(500);
-            await pty.Input.WriteAsync("\r"u8.ToArray());
+            // The resize reaches the console on its own path: Enter again until the program reports it.
+            var deadline = DateTime.UtcNow + Patience;
+            while (!Regex.IsMatch(written.ToString(), newSize))
+            {
+                Assert.True(DateTime.UtcNow < deadline, "the program never saw the new size");
+                await pty.Input.WriteAsync("\r"u8.ToArray());
+                await Task.Delay(100);
+            }
+
+            pty.Kill();
         });
 
         if (OperatingSystem.IsWindows())
@@ -149,7 +136,7 @@ public class PseudoConsoleTests
         // tty names the terminal; ps shows it as the process's controlling one.
         using var pty = PseudoConsole.Start(Shell(string.Empty, "tty; ps -o tty= -p $$"));
 
-        var (output, code) = await RunAsync(pty);
+        var (output, code) = await RunAsync(pty, string.Empty);
 
         Assert.Equal(0, code);
         Assert.DoesNotContain("not a tty", output, StringComparison.Ordinal);
@@ -164,12 +151,13 @@ public class PseudoConsoleTests
             return;
         }
 
-        using var pty = PseudoConsole.Start(new PtyStartInfo("/bin/sh", ["-c", "sleep 30"]));
+        var ready = "ready";
+        using var pty = PseudoConsole.Start(new PtyStartInfo("/bin/sh", ["-c", $"echo {ready}; sleep 30"]));
         var started = DateTime.UtcNow;
 
-        var (_, code) = await RunAsync(pty, async _ =>
+        var (_, code) = await RunAsync(pty, string.Empty, async written =>
         {
-            await Task.Delay(500);
+            await WaitForAsync(() => written.ToString().Contains(ready, StringComparison.Ordinal)); // the shell runs: the signal has someone to reach
             await pty.Input.WriteAsync("\u0003"u8.ToArray()); // the line discipline turns it into SIGINT
         });
 
@@ -205,7 +193,7 @@ public class PseudoConsoleTests
             };
             using var pty = PseudoConsole.Start(info);
 
-            var (output, _) = await RunAsync(pty);
+            var (output, _) = await RunAsync(pty, "from-the-test");
 
             Assert.Contains("from-the-test", output, StringComparison.Ordinal);
             Assert.Contains(Path.GetFileName(directory), output, StringComparison.Ordinal);
