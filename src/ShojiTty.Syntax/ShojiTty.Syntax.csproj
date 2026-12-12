@@ -12,6 +12,8 @@
     <RootNamespace>ShojiTty.Syntax</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsPackable>true</IsPackable>
+    <!-- RegexEngineLocation asks the system which native module its code is in. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageId>ShojiTty.Syntax</PackageId>
     <Description>Source code colours for ShojiTty: TextMate grammars (through TextMateSharp) behind the line colorizer of ShojiTty.Controls.</Description>
     <PackageTags>terminal;tui;console;syntax-highlighting;textmate</PackageTags>

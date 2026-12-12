@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Proves the libraries work compiled ahead of time into a native library, the
+    form a native host loads: `dotnet publish -r <rid>` builds one DLL (.so,
+    .dylib) from all six, with every warning the compiler has about them an
+    error. A host then loads it and calls its export, self_test, which uses
+    each library (tools/Test-NativeLibrary.ps1).
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <NativeLib>Shared</NativeLib>
+    <TargetFramework>net10.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <!-- Each warning is shown for the code it is in, the libraries' dependencies included. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
+    <ProjectReference Include="..\..\src\ShojiTty.Pty\ShojiTty.Pty.csproj" />
+    <ProjectReference Include="..\..\src\ShojiTty.Controls\ShojiTty.Controls.csproj" />
+    <ProjectReference Include="..\..\src\ShojiTty.Hosting\ShojiTty.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\ShojiTty.Markdown\ShojiTty.Markdown.csproj" />
+    <ProjectReference Include="..\..\src\ShojiTty.Syntax\ShojiTty.Syntax.csproj" />
+  </ItemGroup>
+
+  <!-- All of each library is compiled and checked, not only what the export calls. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="ShojiTty.Terminal" />
+    <TrimmerRootAssembly Include="ShojiTty.Pty" />
+    <TrimmerRootAssembly Include="ShojiTty.Controls" />
+    <TrimmerRootAssembly Include="ShojiTty.Hosting" />
+    <TrimmerRootAssembly Include="ShojiTty.Markdown" />
+    <TrimmerRootAssembly Include="ShojiTty.Syntax" />
+  </ItemGroup>
+
+</Project>

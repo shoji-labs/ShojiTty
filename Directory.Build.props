@@ -20,6 +20,8 @@
     <!-- Each package comes with a symbol package (.snupkg) for nuget.org's symbol server. -->
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <!-- The libraries are checked for NativeAOT and trimming as they build; tests/ShojiTty.NativeAot proves it with a real publish. -->
+    <IsAotCompatible Condition="$([MSBuild]::MakeRelative($(MSBuildThisFileDirectory), $(MSBuildProjectDirectory)).StartsWith('src'))">true</IsAotCompatible>
   </PropertyGroup>
 
   <!-- The page a feed shows for each package: the repository's own readme. -->
