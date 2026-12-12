@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ShojiTty.Pty.Tests;
 
@@ -14,13 +15,17 @@ public class PseudoConsoleTests
             : new PtyStartInfo("/bin/sh", ["-c", unix]) { Columns = columns, Rows = rows };
 
     // Everything the program writes until the console ends, and its exit code.
-    private static async Task<(string Output, int Code)> RunAsync(PseudoConsole pty, Func<Task>? whileRunning = null)
+    // whileRunning is given what it has written so far, to wait for the program
+    // to get somewhere before acting on it: a fixed delay is a guess a busy
+    // machine proves wrong.
+    private static async Task<(string Output, int Code)> RunAsync(PseudoConsole pty, Func<Transcript, Task>? whileRunning = null)
     {
         using var timeout = new CancellationTokenSource(Patience);
-        var reading = ReadAllAsync(pty, timeout.Token);
+        var written = new Transcript();
+        var reading = ReadAllAsync(pty, written, timeout.Token);
         if (whileRunning is not null)
         {
-            await whileRunning();
+            await whileRunning(written);
         }
 
         var code = await pty.WaitForExitAsync(timeout.Token);
@@ -30,20 +35,18 @@ public class PseudoConsoleTests
             pty.Dispose();                         // and only ends the stream when closed
         }
 
-        return (await reading.WaitAsync(timeout.Token), code);
+        await reading.WaitAsync(timeout.Token);
+        return (written.ToString(), code);
     }
 
-    private static async Task<string> ReadAllAsync(PseudoConsole pty, CancellationToken cancellationToken)
+    private static async Task ReadAllAsync(PseudoConsole pty, Transcript written, CancellationToken cancellationToken)
     {
-        var text = new StringBuilder();
         var buffer = new byte[4096];
         int read;
         while ((read = await pty.Output.ReadAsync(buffer, cancellationToken)) > 0)
         {
-            text.Append(Encoding.UTF8.GetString(buffer, 0, read));
+            written.Append(Encoding.UTF8.GetString(buffer, 0, read));
         }
-
-        return text.ToString();
     }
 
     private static async Task WaitForAsync(Func<bool> condition)
@@ -53,6 +56,28 @@ public class PseudoConsoleTests
         {
             Assert.True(DateTime.UtcNow < deadline, "timed out");
             await Task.Delay(50);
+        }
+    }
+
+    // What the program has written so far: appended by the reading task, looked at by the test.
+    private sealed class Transcript
+    {
+        private readonly StringBuilder _text = new();
+
+        public void Append(string more)
+        {
+            lock (_text)
+            {
+                _text.Append(more);
+            }
+        }
+
+        public override string ToString()
+        {
+            lock (_text)
+            {
+                return _text.ToString();
+            }
         }
     }
 
@@ -72,7 +97,7 @@ public class PseudoConsoleTests
     {
         using var pty = PseudoConsole.Start(Shell("set /p X=& call echo got:%X%", "read x; echo got:$x"));
 
-        var (output, _) = await RunAsync(pty, async () =>
+        var (output, _) = await RunAsync(pty, async _ =>
         {
             await Task.Delay(500);
             await pty.Input.WriteAsync("abc\r"u8.ToArray());
@@ -88,9 +113,12 @@ public class PseudoConsoleTests
         var windows = "mode con& set /p X=& mode con";
         using var pty = PseudoConsole.Start(Shell(windows, unix, columns: 60, rows: 20));
 
-        var (output, _) = await RunAsync(pty, async () =>
+        var firstSize = OperatingSystem.IsWindows() ? @"Columns:\s+60" : "20 60";
+
+        var (output, _) = await RunAsync(pty, async written =>
         {
-            await Task.Delay(1000);
+            // Resized before the program printed its first size, it would print the new one twice.
+            await WaitForAsync(() => Regex.IsMatch(written.ToString(), firstSize));
             pty.Resize(100, 30);
             await Task.Delay(500);
             await pty.Input.WriteAsync("\r"u8.ToArray());
@@ -139,7 +167,7 @@ public class PseudoConsoleTests
         using var pty = PseudoConsole.Start(new PtyStartInfo("/bin/sh", ["-c", "sleep 30"]));
         var started = DateTime.UtcNow;
 
-        var (_, code) = await RunAsync(pty, async () =>
+        var (_, code) = await RunAsync(pty, async _ =>
         {
             await Task.Delay(500);
             await pty.Input.WriteAsync("\u0003"u8.ToArray()); // the line discipline turns it into SIGINT
@@ -153,7 +181,7 @@ public class PseudoConsoleTests
     public async Task Kill_ends_the_program()
     {
         using var pty = PseudoConsole.Start(Shell("ping -n 30 127.0.0.1", "sleep 30"));
-        var reading = ReadAllAsync(pty, CancellationToken.None);
+        var reading = ReadAllAsync(pty, new Transcript(), CancellationToken.None);
 
         await Task.Delay(500);
         pty.Kill();
