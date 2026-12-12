@@ -11,6 +11,7 @@ macOS. None of them depends on PowerShell. PwrZTree is built on them.
 | `ShojiTty.Hosting` | The application host: terminal, UI thread, input thread, frames, resize. |
 | `ShojiTty.Markdown` | Markdown documents laid out for a console view. |
 | `ShojiTty.Syntax` | Source code colours from TextMate grammars. |
+| `ShojiTty` | All six of the above: no code of its own, only the dependencies. |
 
 `ShojiTty.Hosting` brings Terminal, Controls and Pty with it; start there for
 a full-screen application.
@@ -29,7 +30,7 @@ without trimming warnings; keep them that way.
 ```powershell
 dotnet build   # warnings are errors
 dotnet test
-dotnet pack    # the six packages
+dotnet pack    # the seven packages
 ```
 
 ## Releases
