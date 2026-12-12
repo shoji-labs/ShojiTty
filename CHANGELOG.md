@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/shoji-labs/ShojiTty/compare/v0.4.0...v0.5.0) (2026-12-12)
+
+
+### Features
+
+* support NativeAOT in every library ([#25](https://github.com/shoji-labs/ShojiTty/issues/25)) ([67bec59](https://github.com/shoji-labs/ShojiTty/commit/67bec5922a447771e29fc380560075b9b70ddd22))
+
 ## [0.4.0](https://github.com/shoji-labs/ShojiTty/compare/v0.3.3...v0.4.0) (2026-12-12)
 
 
