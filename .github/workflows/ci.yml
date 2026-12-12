@@ -14,8 +14,9 @@ jobs:
     with:
       # A package that no longer packs fails here.
       pack: true
-      # The libraries work compiled ahead of time: this program is published
-      # with NativeAOT and run on each platform, x64 and ARM64.
+      # The libraries work compiled ahead of time: this native library is
+      # published with NativeAOT, loaded and called on each platform, x64 and ARM64.
       native-aot-project: tests/ShojiTty.NativeAot/ShojiTty.NativeAot.csproj
+      native-aot-run: ./tools/Test-NativeLibrary.ps1 -Directory native-aot -Name ShojiTty.NativeAot
     # Matrix, platform costs and the macOS self-hosted runner rationale are
     # documented in shoji-labs/infrastructure (README + workflow headers).

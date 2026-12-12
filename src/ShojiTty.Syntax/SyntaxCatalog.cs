@@ -38,6 +38,7 @@ public sealed class SyntaxCatalog
     /// <summary>The bundled grammars, and <paramref name="associations"/> before them.</summary>
     public SyntaxCatalog(IEnumerable<SyntaxAssociation>? associations = null)
     {
+        RegexEngineLocation.Register();
         _registry = new Registry(_options);
         _associations = associations?.ToList() ?? [];
     }
