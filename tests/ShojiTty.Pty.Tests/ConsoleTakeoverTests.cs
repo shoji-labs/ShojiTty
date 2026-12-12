@@ -90,7 +90,7 @@ public class ConsoleTakeoverTests
         // xUnit cuts a long string short: a failure here shows everything the script and the terminal said.
         var story = $"exit code {exitCode}\nreport:\n{report}\nterminal:\n{terminalText}";
         Assert.True(report.Contains("host works", StringComparison.Ordinal), story);
-        Assert.True(report.Contains("Console.Out restored=True", StringComparison.Ordinal), story); // the ConsoleWriters scope put the writer back
+        Assert.True(report.Contains("Console.Out restored=True", StringComparison.Ordinal), story); // the ConsoleOutScope put the writer back
         Assert.Contains("BACK-NATIVE", terminalText, StringComparison.Ordinal);   // a native program writes to the terminal again
         Assert.Contains("BACK-CONSOLE", terminalText, StringComparison.Ordinal);  // and so does Console.Out
         Assert.DoesNotContain("CHILD-PROCESS-START", terminalText, StringComparison.Ordinal); // what ran on the hosted console never reached it
