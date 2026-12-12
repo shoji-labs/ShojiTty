@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/shoji-labs/ShojiTty/compare/v0.2.0...v0.3.0) (2026-12-12)
+
+
+### Features
+
+* publish symbol packages with the libraries ([#11](https://github.com/shoji-labs/ShojiTty/issues/11)) ([b24b79a](https://github.com/shoji-labs/ShojiTty/commit/b24b79ab1c3a90354f272ffc79f4a4b8afd57cae))
+
+
+### Bug Fixes
+
+* name ShojiLabs as the packages' author ([#9](https://github.com/shoji-labs/ShojiTty/issues/9)) ([ef699b8](https://github.com/shoji-labs/ShojiTty/commit/ef699b8fa8ccca2bcee479463fa2e771d6188d88))
+
 ## [0.2.0](https://github.com/shoji-labs/ShojiTty/compare/v0.1.0...v0.2.0) (2026-12-12)
 
 
