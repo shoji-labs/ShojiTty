@@ -15,7 +15,7 @@ inside a window.
 
 | Package | What it is |
 | --- | --- |
-| `ShojiTty.Terminal` | Transactional VT output: record a frame, commit it with one write. Escape sequences stay out of application code. |
+| `ShojiTty.Terminal` | Transactional VT output: record a frame, commit it with one write. Escape sequences stay out of application code. Also a screen model that keeps a program's output as cells with history, as a terminal multiplexer does. |
 | `ShojiTty.Pty` | A portable pseudo console: run a program on ConPTY or a Unix pseudo terminal, read and write its VT streams. Pure C#. |
 | `ShojiTty.Controls` | The UI framework: element tree, layout, input dispatch, focus, commands, themes, windows, controls. |
 | `ShojiTty.Hosting` | The application host: terminal, UI thread, input thread, frames, resize. |
