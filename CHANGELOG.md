@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/shoji-labs/ShojiTty/compare/v0.7.0...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* one UI thread serving several terminals, with no console ([#37](https://github.com/shoji-labs/ShojiTty/issues/37)) ([db71dde](https://github.com/shoji-labs/ShojiTty/commit/db71dde883aeee9b88d79f90ecf3091a0b3a2ab5))
+
 ## [0.7.0](https://github.com/shoji-labs/ShojiTty/compare/v0.6.2...v0.7.0) (2026-12-13)
 
 
