@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/shoji-labs/ShojiTty/compare/v0.6.2...v0.7.0) (2026-12-13)
+
+
+### Features
+
+* a left label and a bottom-left position for the taskbar ([#34](https://github.com/shoji-labs/ShojiTty/issues/34)) ([7dbbeda](https://github.com/shoji-labs/ShojiTty/commit/7dbbedaade0e9da5453add5fd6e57992f6aa0d2a))
+
 ## [0.6.2](https://github.com/shoji-labs/ShojiTty/compare/v0.6.1...v0.6.2) (2026-12-13)
 
 
