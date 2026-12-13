@@ -1,0 +1,200 @@
+using System.Text;
+using ShojiTty.Terminal;
+using ShojiTty.Controls;
+
+namespace ShojiTty.Hosting.Tests;
+
+/// <summary>A program whose console is held elsewhere, shown in panes on several terminals, or on none.</summary>
+public class RelayedProgramTests
+{
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(10);
+    private static readonly TimeSpan Answer = TimeSpan.FromMilliseconds(20); // nothing answers the capability queries
+    private static readonly ApplicationOptions Options = new() { Name = "server", CapabilityTimeout = Answer };
+    private static readonly TerminalSize Size = new(80, 24);
+    private const int ProgramColumns = 40, ProgramRows = 10;
+
+    /// <summary>The program moves to row 3, column 5 and asks where its cursor is.</summary>
+    private const string WhereIsTheCursor = "\u001b[3;5H\u001b[6n";
+
+    /// <summary>What the terminal answers it, in the program's own coordinates.</summary>
+    private const string CursorAnswer = "\u001b[3;5R";
+
+    [Fact]
+    public async Task Output_is_drawn_on_every_terminal_that_shows_the_program()
+    {
+        const string said = "from-the-program";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        var (first, second) = (new RecordingOutput(), new RecordingOutput());
+        await ShowAsync(app, program, first);
+        await ShowAsync(app, program, second);
+
+        program.Output(Encoding.UTF8.GetBytes(said));
+
+        await UntilAsync(() => first.Text.Contains(said, StringComparison.Ordinal) && second.Text.Contains(said, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_question_is_answered_once_however_many_terminals_show_it()
+    {
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        await ShowAsync(app, program, new RecordingOutput());
+        await ShowAsync(app, program, new RecordingOutput());
+
+        program.Output(Encoding.ASCII.GetBytes(WhereIsTheCursor));
+
+        await UntilAsync(() => relay.Written.Contains(CursorAnswer, StringComparison.Ordinal));
+        await app.Ui.InvokeAsync(() => { }); // whatever was queued behind it
+        const int once = 1;
+        Assert.Equal(once, Occurrences(relay.Written, CursorAnswer));
+    }
+
+    [Fact]
+    public async Task A_program_shown_nowhere_still_gets_its_answers()
+    {
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+
+        program.Output(Encoding.ASCII.GetBytes(WhereIsTheCursor));
+
+        await UntilAsync(() => relay.Written.Contains(CursorAnswer, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_pane_that_starts_showing_the_program_draws_the_hosts_copy_of_its_screen()
+    {
+        const string remembered = "remembered-screen";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay { ScreenText = remembered };
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        var output = new RecordingOutput();
+
+        await ShowAsync(app, program, output);
+
+        await UntilAsync(() => output.Text.Contains(remembered, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_key_typed_in_the_focused_pane_reaches_the_program()
+    {
+        const char typed = 'x';
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        var input = new TypedInput();
+        await ShowAsync(app, program, new RecordingOutput(), input);
+
+        input.Type(typed.ToString());
+
+        await UntilAsync(() => relay.Written.Contains(typed, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Output_goes_on_to_the_other_terminals_after_one_is_detached()
+    {
+        const string after = "after-the-detach";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        var (leaving, staying) = (new TypedInput(), new RecordingOutput());
+        var leavingOutput = new RecordingOutput();
+        await ShowAsync(app, program, leavingOutput, leaving);
+        await ShowAsync(app, program, staying);
+        var detached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Detached += (s, view) => detached.TrySetResult();
+        leaving.End();
+        await detached.Task.WaitAsync(Patience);
+        var leftBehind = leavingOutput.Text;
+
+        program.Output(Encoding.UTF8.GetBytes(after));
+
+        await UntilAsync(() => staying.Text.Contains(after, StringComparison.Ordinal));
+        Assert.Equal(leftBehind, leavingOutput.Text);
+    }
+
+    [Fact]
+    public async Task A_new_size_is_passed_to_the_host()
+    {
+        const int columns = 60, rows = 20;
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+
+        await app.Ui.InvokeAsync(() => program.Resize(columns, rows));
+
+        Assert.Equal([(columns, rows)], relay.Sizes);
+        Assert.Equal((columns, rows), await app.Ui.InvokeAsync(() => (program.Columns, program.Rows)));
+    }
+
+    // A terminal attached to the application, with one focused pane the program's size showing it.
+    private static async Task ShowAsync(HeadlessApplication app, RelayedProgram program, RecordingOutput output, TypedInput? input = null)
+    {
+        var view = await app.AttachAsync(output, input ?? new TypedInput(), Size, Options);
+        await app.Ui.InvokeAsync(() =>
+        {
+            var pane = view.Screen.Add(new TerminalPane { Bounds = new Rect(0, 0, ProgramRows, ProgramColumns) });
+            view.Screen.Focus.Focus(pane);
+            view.Screen.UpdateLayout();
+            program.Show(view, new TerminalPaneController(pane));
+        });
+    }
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the condition never held");
+            await Task.Delay(Poll);
+        }
+    }
+
+    private static int Occurrences(string text, string part)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    // The host: what the program was sent, the sizes it was given, and its screen.
+    private sealed class RecordingRelay : IProgramRelay
+    {
+        private readonly StringBuilder _written = new();
+
+        public string ScreenText { get; init; } = string.Empty;
+
+        public List<(int Columns, int Rows)> Sizes { get; } = [];
+
+        public string Written
+        {
+            get
+            {
+                lock (_written)
+                {
+                    return _written.ToString();
+                }
+            }
+        }
+
+        public void Write(ReadOnlySpan<byte> input)
+        {
+            lock (_written)
+            {
+                _written.Append(Encoding.UTF8.GetString(input));
+            }
+        }
+
+        public void Resize(int columns, int rows) => Sizes.Add((columns, rows));
+
+        public ReadOnlyMemory<byte> Screen() => Encoding.UTF8.GetBytes(ScreenText);
+    }
+}
