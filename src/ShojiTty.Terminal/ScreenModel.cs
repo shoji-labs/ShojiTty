@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text;
+using Roslyn.Utilities;
 
 namespace ShojiTty.Terminal;
 
@@ -25,13 +27,24 @@ namespace ShojiTty.Terminal;
 /// </remarks>
 public sealed partial class ScreenModel
 {
+    /// <summary>
+    /// Why the write path is [PerformanceSensitive]: an allocation there lets
+    /// the garbage collector stall the echo of a key. The analyzer makes any
+    /// allocation in a marked method a build error.
+    /// </summary>
+    internal const string KeystrokeLatency = "https://github.com/shoji-labs/ShojiTty/pull/29";
+
     // Tab stops are every 8 columns until a program sets its own.
     private const int TabWidth = 8;
 
     private readonly VtSequenceReader _reader;
+    private readonly GraphemeTable _graphemes = new();
     private readonly LineRing _history;
     private List<ScreenLine> _lines;
     private List<ScreenLine>? _mainLines; // the main screen while the alternate one is shown
+    private List<ScreenLine>? _alternateLines; // the alternate screen's rows while the main one is shown, for reuse
+    private byte[] _titleUtf8 = [];
+    private int _titleLength;
     private bool[] _tabStops;
     private int _row;
     private int _column;
@@ -110,10 +123,11 @@ public sealed partial class ScreenModel
     public int Bells { get; private set; }
 
     /// <summary>Reads the program's output into the model. A sequence or a character cut by the end of <paramref name="output"/> is carried over to the next call.</summary>
+    [PerformanceSensitive(KeystrokeLatency)]
     public void Write(ReadOnlySpan<byte> output) => _reader.Read(output);
 
     /// <summary>The text of line <paramref name="line"/> (history first, then the screen), without the spaces at its end.</summary>
-    public string LineText(int line) => LineAt(line).Text();
+    public string LineText(int line) => LineAt(line).Text(_graphemes);
 
     /// <summary>Whether line <paramref name="line"/> goes on in the next one: it was wrapped, not ended.</summary>
     public bool IsWrapped(int line) => LineAt(line).Wrapped;
@@ -124,13 +138,13 @@ public sealed partial class ScreenModel
         var row = LineAt(line);
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, row.Columns);
-        return new ScreenCell(row.Cells[column]);
+        return new ScreenCell(row.Cells[column], _graphemes.Text(row.Cells[column]));
     }
 
     /// <summary>The screen as text, a line per row as <c>tmux capture-pane</c> gives it, without the empty rows at its end.</summary>
     public string Text()
     {
-        var rows = _lines.Select(l => l.Text()).ToList();
+        var rows = _lines.Select(l => l.Text(_graphemes)).ToList();
         var count = rows.Count;
         while (count > 0 && rows[count - 1].Length == 0)
         {
@@ -161,7 +175,7 @@ public sealed partial class ScreenModel
         if (AlternateScreen)
         {
             // The main screen's cursor is the one 1049 saved, when it did.
-            var saved = _savedMain ?? new SavedCursor();
+            var saved = _savedMain ?? SavedCursor.PowerOn;
             var (row, column, pending) = (saved.Row, saved.Column, saved.PendingWrap);
             _mainLines = Reflow(_mainLines!, ref row, ref column, ref pending, rows, columns);
             if (_savedMain is not null)
@@ -202,21 +216,40 @@ public sealed partial class ScreenModel
     private static bool[] DefaultTabStops(int columns)
     {
         var stops = new bool[columns];
-        for (var column = TabWidth; column < columns; column += TabWidth)
-        {
-            stops[column] = true;
-        }
-
+        SetDefaultTabStops(stops);
         return stops;
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
+    private static void SetDefaultTabStops(Span<bool> stops)
+    {
+        stops.Clear();
+        for (var column = TabWidth; column < stops.Length; column += TabWidth)
+        {
+            stops[column] = true;
+        }
+    }
+
     // What erasing leaves: blanks in the current background (back colour erase, as tmux and xterm do).
+    [PerformanceSensitive(KeystrokeLatency)]
     private TextAttributes EraseAttributes() => TextAttributes.Defaults with { Background = _attributes.Background };
 
-    private ScreenLine CurrentLine => _lines[_row];
+    private ScreenLine CurrentLine
+    {
+        [PerformanceSensitive(KeystrokeLatency)]
+        get => _lines[_row];
+    }
+
+    // The rows, as a span over the list that holds them.
+    private Span<ScreenLine> LineSpan
+    {
+        [PerformanceSensitive(KeystrokeLatency)]
+        get => CollectionsMarshal.AsSpan(_lines);
+    }
 
     // --- printing --------------------------------------------------------
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Print(Rune character)
     {
         _lastPrinted = character;
@@ -254,7 +287,7 @@ public sealed partial class ScreenModel
             CurrentLine.Insert(_column, width, TextAttributes.Defaults);
         }
 
-        CurrentLine.Write(_column, GridCell.Of(character, width, _attributes));
+        CurrentLine.Write(_column, GridCell.Of(character.Value, width, _attributes));
         _column += width;
         if (_column >= Columns)
         {
@@ -265,28 +298,38 @@ public sealed partial class ScreenModel
 
     // What Print does for each of these characters, without the cases a
     // narrow character over a narrow one cannot meet.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void PrintAscii(ReadOnlySpan<byte> text)
     {
         _lastPrinted = new Rune(text[^1]);
-        foreach (var b in text)
+        var attributes = _attributes;
+        while (!text.IsEmpty)
         {
             if (_pendingWrap)
             {
                 WrapLine();
             }
 
+            // As much as fits on the row; with auto wrap off, a character at a time on the last column.
+            var run = text[..Math.Min(text.Length, Columns - _column)];
             var line = CurrentLine;
-            var cell = GridCell.Ascii(b, _attributes);
-            if (line.Cells[_column].Width == 1)
+            var cells = line.Cells.AsSpan(_column, run.Length);
+            for (var i = 0; i < run.Length; i++)
             {
-                line.Cells[_column] = cell;
-            }
-            else
-            {
-                line.Write(_column, cell); // over half of a wide character
+                var cell = GridCell.Of(run[i], 1, attributes);
+                if (cells[i].Width == 1)
+                {
+                    cells[i] = cell;
+                }
+                else
+                {
+                    line.Write(_column + i, cell); // over half of a wide character
+                }
             }
 
-            if (++_column >= Columns)
+            text = text[run.Length..];
+            _column += run.Length;
+            if (_column >= Columns)
             {
                 _column = Columns - 1;
                 _pendingWrap = _autoWrap;
@@ -295,6 +338,7 @@ public sealed partial class ScreenModel
     }
 
     // A combining mark joins the character before the cursor.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Combine(Rune mark)
     {
         var column = _pendingWrap ? _column : _column - 1;
@@ -303,15 +347,16 @@ public sealed partial class ScreenModel
             return;
         }
 
-        var cells = CurrentLine.Cells;
+        var cells = CurrentLine.Cells.AsSpan();
         if (cells[column].IsRightHalf)
         {
             column--;
         }
 
-        cells[column].Text += mark.ToString();
+        cells[column].Code = _graphemes.Combine(cells[column].Code, mark);
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void WrapLine()
     {
         CurrentLine.Wrapped = true;
@@ -319,6 +364,7 @@ public sealed partial class ScreenModel
         LineFeed();
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Repeat(int count)
     {
         if (_lastPrinted is not { } character)
@@ -336,6 +382,7 @@ public sealed partial class ScreenModel
 
     // --- cursor ----------------------------------------------------------
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void LineFeed()
     {
         _pendingWrap = false;
@@ -349,6 +396,7 @@ public sealed partial class ScreenModel
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void ReverseIndex()
     {
         _pendingWrap = false;
@@ -362,10 +410,13 @@ public sealed partial class ScreenModel
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void CarriageReturn() => (_column, _pendingWrap) = (0, false);
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Backspace() => (_column, _pendingWrap) = (Math.Max(0, _column - 1), false);
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Tab(int count)
     {
         for (var i = 0; i < count && _column < Columns - 1; i++)
@@ -380,6 +431,7 @@ public sealed partial class ScreenModel
         _pendingWrap = false;
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void BackTab(int count)
     {
         for (var i = 0; i < count && _column > 0; i++)
@@ -394,6 +446,7 @@ public sealed partial class ScreenModel
         _pendingWrap = false;
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void ClearTabs(int mode)
     {
         if (mode == 0)
@@ -407,33 +460,39 @@ public sealed partial class ScreenModel
     }
 
     // The cursor stays inside the scroll region when it starts there.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void CursorUp(int count)
     {
         var limit = _row >= _top ? _top : 0;
         (_row, _pendingWrap) = (Math.Max(limit, _row - count), false);
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void CursorDown(int count)
     {
         var limit = _row <= _bottom ? _bottom : Rows - 1;
         (_row, _pendingWrap) = (Math.Min(limit, _row + count), false);
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void SetColumn(int column) => (_column, _pendingWrap) = (Math.Clamp(column, 0, Columns - 1), false);
 
     // In origin mode rows count from the scroll region's top, and the cursor stays inside it.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void SetRow(int row)
     {
         _row = _originMode ? Math.Clamp(_top + row, _top, _bottom) : Math.Clamp(row, 0, Rows - 1);
         _pendingWrap = false;
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void SetPosition(int row, int column)
     {
         SetRow(row);
         SetColumn(column);
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void SetScrollRegion(int top, int bottom)
     {
         var first = top <= 0 ? 0 : top - 1;
@@ -447,6 +506,7 @@ public sealed partial class ScreenModel
         SetPosition(0, 0);
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private SavedCursor SaveState() => new()
     {
         Row = _row,
@@ -459,6 +519,7 @@ public sealed partial class ScreenModel
         Shifted = _shifted,
     };
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void SaveCursor()
     {
         if (AlternateScreen)
@@ -472,55 +533,43 @@ public sealed partial class ScreenModel
     }
 
     // Nothing saved restores the power-on state: home, no attributes.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void RestoreCursor(SavedCursor? saved)
     {
-        var state = saved ?? new SavedCursor();
+        var state = saved ?? SavedCursor.PowerOn;
         _row = Math.Clamp(state.Row, 0, Rows - 1);
         _column = Math.Clamp(state.Column, 0, Columns - 1);
         _pendingWrap = state.PendingWrap && _column == Columns - 1;
         (_attributes, _originMode, _g0, _g1, _shifted) = (state.Attributes, state.OriginMode, state.G0, state.G1, state.Shifted);
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void RestoreCursor() => RestoreCursor(AlternateScreen ? _savedAlternate : _savedMain);
 
     // --- scrolling -------------------------------------------------------
 
     // Rows scrolled off a region that starts at the top of the main screen go
     // to the history.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void ScrollUp(int count)
     {
         count = Math.Min(count, _bottom - _top + 1);
         var keep = _top == 0 && !AlternateScreen;
+        var region = LineSpan[_top..(_bottom + 1)];
         for (var i = 0; i < count; i++)
         {
-            var gone = _lines[_top];
-            _lines.RemoveAt(_top);
+            var gone = region[0];
+            region[1..].CopyTo(region);
 
             // The row that leaves, the screen's or the history's oldest, is the new blank one.
-            var reused = keep ? _history.Add(gone) : gone;
-            if (reused is null)
-            {
-                reused = new ScreenLine(Columns, EraseAttributes());
-            }
-            else
-            {
-                reused.Clear(Columns, EraseAttributes());
-            }
-
-            _lines.Insert(_bottom, reused);
+            region[^1] = Cleared(keep ? _history.Add(gone) : gone);
         }
     }
 
-    private void ScrollDown(int count)
-    {
-        count = Math.Min(count, _bottom - _top + 1);
-        for (var i = 0; i < count; i++)
-        {
-            _lines.RemoveAt(_bottom);
-            _lines.Insert(_top, new ScreenLine(Columns, EraseAttributes()));
-        }
-    }
+    [PerformanceSensitive(KeystrokeLatency)]
+    private void ScrollDown(int count) => ShiftDown(_top, count);
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void InsertLines(int count)
     {
         if (_row < _top || _row > _bottom)
@@ -528,16 +577,11 @@ public sealed partial class ScreenModel
             return;
         }
 
-        count = Math.Min(count, _bottom - _row + 1);
-        for (var i = 0; i < count; i++)
-        {
-            _lines.RemoveAt(_bottom);
-            _lines.Insert(_row, new ScreenLine(Columns, EraseAttributes()));
-        }
-
+        ShiftDown(_row, count);
         CarriageReturn();
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void DeleteLines(int count)
     {
         if (_row < _top || _row > _bottom)
@@ -546,17 +590,34 @@ public sealed partial class ScreenModel
         }
 
         count = Math.Min(count, _bottom - _row + 1);
+        var region = LineSpan[_row..(_bottom + 1)];
         for (var i = 0; i < count; i++)
         {
-            _lines.RemoveAt(_row);
-            _lines.Insert(_bottom, new ScreenLine(Columns, EraseAttributes()));
+            var gone = region[0];
+            region[1..].CopyTo(region);
+            region[^1] = Cleared(gone);
         }
 
         CarriageReturn();
     }
 
+    // Rows `from` to the region's bottom move down `count`; those pushed off come back blank at `from`.
+    [PerformanceSensitive(KeystrokeLatency)]
+    private void ShiftDown(int from, int count)
+    {
+        count = Math.Min(count, _bottom - from + 1);
+        var region = LineSpan[from..(_bottom + 1)];
+        for (var i = 0; i < count; i++)
+        {
+            var gone = region[^1];
+            region[..^1].CopyTo(region[1..]);
+            region[0] = Cleared(gone);
+        }
+    }
+
     // --- erasing ---------------------------------------------------------
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void EraseLine(int mode)
     {
         var line = CurrentLine;
@@ -570,11 +631,12 @@ public sealed partial class ScreenModel
                 line.Blank(0, _column + 1, EraseAttributes());
                 break;
             case 2:
-                _lines[_row] = new ScreenLine(Columns, EraseAttributes());
+                line.Clear(Columns, EraseAttributes());
                 break;
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void EraseDisplay(int mode)
     {
         switch (mode)
@@ -603,36 +665,59 @@ public sealed partial class ScreenModel
 
     // What a clear of the whole main screen erases goes to the history first,
     // down to its last non-blank row, as tmux does (its scroll-on-clear).
+    [PerformanceSensitive(KeystrokeLatency)]
     private void KeepScreenInHistory()
     {
-        var last = Rows - 1;
-        while (last >= 0 && _lines[last].IsBlank)
+        var lines = LineSpan;
+        var last = lines.Length - 1;
+        while (last >= 0 && lines[last].IsBlank)
         {
             last--;
         }
 
-        for (var row = 0; row <= last; row++)
+        foreach (ref var line in lines[..(last + 1)])
         {
-            _history.Add(_lines[row]);
+            line = Cleared(_history.Add(line));
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void ReplaceRows(int from, int to)
     {
-        for (var row = from; row < to; row++)
+        foreach (var line in LineSpan[from..to])
         {
-            _lines[row] = new ScreenLine(Columns, EraseAttributes());
+            line.Clear(Columns, EraseAttributes());
         }
     }
 
+    // A row to use as a new blank one: `reused` cleared, or a new row when there is none.
+    [PerformanceSensitive(KeystrokeLatency)]
+    private ScreenLine Cleared(ScreenLine? reused)
+    {
+        if (reused is null)
+        {
+            return NewLine();
+        }
+
+        reused.Clear(Columns, EraseAttributes());
+        return reused;
+    }
+
+    // The history is still growing to its limit and keeps the row that left:
+    // the one allocation scrolling makes.
+    private ScreenLine NewLine() => new(Columns, EraseAttributes());
+
+    [PerformanceSensitive(KeystrokeLatency)]
     private void EraseCells(int count) => CurrentLine.Blank(_column, _column + count, EraseAttributes());
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void InsertCells(int count)
     {
         CurrentLine.Insert(_column, count, EraseAttributes());
         _pendingWrap = false;
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void DeleteCells(int count)
     {
         CurrentLine.Delete(_column, count, EraseAttributes());
@@ -642,6 +727,7 @@ public sealed partial class ScreenModel
     // --- screens ---------------------------------------------------------
 
     // The alternate screen starts blank every time, as tmux's does.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void UseAlternateScreen(bool on, bool keepCursor)
     {
         if (on == AlternateScreen)
@@ -657,11 +743,12 @@ public sealed partial class ScreenModel
             }
 
             _mainLines = _lines;
-            _lines = BlankScreen(Rows, Columns);
+            _lines = BlankAlternateScreen();
             AlternateScreen = true;
         }
         else
         {
+            _alternateLines = _lines;
             _lines = _mainLines!;
             _mainLines = null;
             AlternateScreen = false;
@@ -672,7 +759,26 @@ public sealed partial class ScreenModel
         }
     }
 
+    // The rows the alternate screen had last time, cleared; new ones the first time, or after a resize.
+    [PerformanceSensitive(KeystrokeLatency)]
+    private List<ScreenLine> BlankAlternateScreen()
+    {
+        if (_alternateLines is not { } lines || lines.Count != Rows)
+        {
+            return BlankScreen(Rows, Columns);
+        }
+
+        _alternateLines = null;
+        foreach (var line in CollectionsMarshal.AsSpan(lines))
+        {
+            line.Clear(Columns, TextAttributes.Defaults);
+        }
+
+        return lines;
+    }
+
     // RIS: everything but the history and the title back to how it started.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void HardReset()
     {
         if (AlternateScreen)
@@ -680,8 +786,12 @@ public sealed partial class ScreenModel
             UseAlternateScreen(false, keepCursor: false);
         }
 
-        _lines = BlankScreen(Rows, Columns);
-        _tabStops = DefaultTabStops(Columns);
+        foreach (var line in LineSpan)
+        {
+            line.Clear(Columns, TextAttributes.Defaults);
+        }
+
+        SetDefaultTabStops(_tabStops);
         (_row, _column, _pendingWrap, _top, _bottom) = (0, 0, false, 0, Rows - 1);
         (_attributes, _originMode, _autoWrap, _insertMode) = (TextAttributes.Defaults, false, true, false);
         (_g0, _g1, _shifted, _savedMain, _savedAlternate, _lastPrinted) = ('B', 'B', false, null, null, null);
@@ -690,12 +800,13 @@ public sealed partial class ScreenModel
     }
 
     // DECALN: the screen full of E, to line a terminal up.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void AlignmentTest()
     {
-        var letter = GridCell.Of(new Rune('E'), 1, TextAttributes.Defaults);
-        foreach (var line in _lines)
+        var letter = GridCell.Of('E', 1, TextAttributes.Defaults);
+        foreach (var line in LineSpan)
         {
-            Array.Fill(line.Cells, letter);
+            line.Cells.AsSpan().Fill(letter);
             line.Wrapped = false;
         }
 
@@ -887,8 +998,11 @@ public sealed partial class ScreenModel
     private readonly record struct CursorPlace(int Line, int Column, bool PendingWrap);
 
     /// <summary>What DECSC keeps, and DECRC brings back.</summary>
-    private sealed record SavedCursor
+    private readonly record struct SavedCursor
     {
+        /// <summary>What a restore with nothing saved gives: home, no attributes, ASCII in both sets.</summary>
+        public static SavedCursor PowerOn => new() { G0 = 'B', G1 = 'B' };
+
         public int Row { get; init; }
 
         public int Column { get; init; }
@@ -899,9 +1013,9 @@ public sealed partial class ScreenModel
 
         public bool OriginMode { get; init; }
 
-        public char G0 { get; init; } = 'B';
+        public char G0 { get; init; }
 
-        public char G1 { get; init; } = 'B';
+        public char G1 { get; init; }
 
         public bool Shifted { get; init; }
     }

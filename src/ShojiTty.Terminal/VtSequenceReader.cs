@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using System.Text;
+using Roslyn.Utilities;
 
 namespace ShojiTty.Terminal;
 
@@ -20,8 +22,8 @@ internal interface IVtSequenceReceiver
     /// <summary>A control sequence: CSI, an optional private marker (or NUL), parameters, any intermediates, a final character.</summary>
     void ControlSequence(char marker, VtParameters parameters, ReadOnlySpan<char> intermediates, char final);
 
-    /// <summary>An operating system command (OSC), without its introducer and terminator.</summary>
-    void OperatingSystemCommand(string text);
+    /// <summary>An operating system command (OSC), without its introducer and terminator, as the UTF-8 it came in.</summary>
+    void OperatingSystemCommand(ReadOnlySpan<byte> text);
 }
 
 /// <summary>The parameters of one control sequence.</summary>
@@ -36,24 +38,28 @@ internal sealed class VtParameters
     // A parameter saturates here instead of overflowing: no screen is this large.
     private const int Largest = 65535;
 
-    private readonly int[] _values = new int[Capacity];
-    private readonly bool[] _sub = new bool[Capacity];
+    private ParameterArray _parameters;
 
     /// <summary>How many parameters the sequence has.</summary>
     public int Count { get; private set; }
 
     /// <summary>The parameter at <paramref name="index"/>, or <paramref name="fallback"/> when it is left out or zero-and-defaulted.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public int Get(int index, int fallback) =>
-        index < Count && _values[index] != Omitted ? _values[index] : fallback;
+        index < Count && _parameters[index].Value != Omitted ? _parameters[index].Value : fallback;
 
     /// <summary>A count or a position: left out and 0 both mean 1.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public int Count1(int index) => Math.Max(1, Get(index, 1));
 
     /// <summary>Whether the parameter follows a colon, not a semicolon: part of the one before (<c>38:2:r:g:b</c>).</summary>
-    public bool IsSub(int index) => index < Count && _sub[index];
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    public bool IsSub(int index) => index < Count && _parameters[index].Sub;
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     internal void Clear() => Count = 0;
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     internal void Digit(int digit)
     {
         Begin();
@@ -62,35 +68,48 @@ internal sealed class VtParameters
             return;
         }
 
-        ref var value = ref _values[Count - 1];
+        ref var value = ref _parameters[Count - 1].Value;
         value = Math.Min(Largest, (Math.Max(0, value) * 10) + digit);
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     internal void Separator(bool sub)
     {
         Begin();
         if (Count < Capacity)
         {
-            _values[Count] = Omitted;
-            _sub[Count] = sub;
+            _parameters[Count] = new Parameter { Value = Omitted, Sub = sub };
         }
 
         Count++;
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     internal void End()
     {
         Count = Math.Min(Count, Capacity);
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Begin()
     {
         if (Count == 0)
         {
-            _values[0] = Omitted;
-            _sub[0] = false;
+            _parameters[0] = new Parameter { Value = Omitted };
             Count = 1;
         }
+    }
+
+    private struct Parameter
+    {
+        public int Value;
+        public bool Sub; // after a colon
+    }
+
+    [InlineArray(Capacity)]
+    private struct ParameterArray
+    {
+        private Parameter _first;
     }
 }
 
@@ -111,10 +130,18 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
     // A title or a link longer than this is dropped: nothing shows it whole.
     private const int LongestString = 8192;
 
+    // Real sequences have one or two; more are kept count of, not stored.
+    private const int IntermediateCapacity = 4;
+
+    // The longest UTF-8 encoding of a character.
+    private const int Utf8Capacity = 4;
+
     private readonly VtParameters _parameters = new();
-    private readonly StringBuilder _intermediates = new();
-    private readonly List<byte> _string = [];
-    private readonly byte[] _utf8 = new byte[4];
+    private readonly byte[] _string = new byte[LongestString];
+    private IntermediateArray _intermediates;
+    private int _intermediateCount;
+    private int _stringLength; // counted past LongestString, so a string that long is dropped
+    private Utf8Array _utf8;
     private State _state;
     private char _marker;
     private bool _stringEscape;
@@ -138,6 +165,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
     }
 
     /// <summary>Reads <paramref name="output"/>, calling the receiver for each thing in it.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Read(ReadOnlySpan<byte> output)
     {
         var i = 0;
@@ -174,6 +202,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         _stringEscape = false;
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Step(byte b)
     {
         if (_skipContinuation > 0)
@@ -212,6 +241,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
 
     private static int ContinuationBytes(byte lead) => lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Ground(byte b)
     {
         if (_utf8Expected > 0)
@@ -260,19 +290,22 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void PrintUtf8()
     {
-        var status = Rune.DecodeFromUtf8(_utf8.AsSpan(0, _utf8Length), out var rune, out _);
+        var status = Rune.DecodeFromUtf8(_utf8[.._utf8Length], out var rune, out _);
         _utf8Expected = 0;
         receiver.Print(status == System.Buffers.OperationStatus.Done ? rune : Rune.ReplacementChar);
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EnterEscape()
     {
         _state = State.Escape;
-        _intermediates.Clear();
+        _intermediateCount = 0;
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EscapeByte(byte b)
     {
         if (b >= 0x80)
@@ -296,7 +329,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
         else if (b <= 0x2F)
         {
-            _intermediates.Append((char)b);
+            AddIntermediate(b);
             _state = State.EscapeIntermediate;
         }
         else if (b == 0x7F)
@@ -308,7 +341,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
             _state = State.ControlSequence;
             _marker = '\0';
             _parameters.Clear();
-            _intermediates.Clear();
+            _intermediateCount = 0;
         }
         else if (_state == State.Escape && b == ']')
         {
@@ -325,6 +358,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void ControlSequenceByte(byte b)
     {
         if (b >= 0x80)
@@ -347,11 +381,11 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
         else if (b <= 0x2F)
         {
-            _intermediates.Append((char)b);
+            AddIntermediate(b);
         }
         else if (b <= 0x39)
         {
-            if (_intermediates.Length > 0)
+            if (_intermediateCount > 0)
             {
                 _state = State.ControlSequenceIgnore; // a parameter after an intermediate
             }
@@ -362,7 +396,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
         else if (b is (byte)':' or (byte)';')
         {
-            if (_intermediates.Length > 0)
+            if (_intermediateCount > 0)
             {
                 _state = State.ControlSequenceIgnore;
             }
@@ -374,7 +408,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         else if (b <= 0x3F)
         {
             // "<", "=", ">", "?": a private marker, only as the first character.
-            if (_marker == '\0' && _parameters.Count == 0 && _intermediates.Length == 0)
+            if (_marker == '\0' && _parameters.Count == 0 && _intermediateCount == 0)
             {
                 _marker = (char)b;
             }
@@ -395,6 +429,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void IgnoredControlSequenceByte(byte b)
     {
         if (b >= 0x80)
@@ -415,15 +450,17 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EnterString(State state)
     {
         _state = state;
-        _string.Clear();
+        _stringLength = 0;
         _stringEscape = false;
     }
 
     // An OSC, or a string that is dropped: up to ST (ESC \) or, as xterm
     // accepts for an OSC, BEL.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void StringByte(byte b)
     {
         if (_stringEscape)
@@ -461,23 +498,49 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
             _state = State.Ground;
             EndOperatingSystemCommand();
         }
-        else if (_state == State.OperatingSystemCommand && b >= 0x20 && _string.Count <= LongestString)
+        else if (_state == State.OperatingSystemCommand && b >= 0x20 && _stringLength <= LongestString)
         {
-            _string.Add(b);
+            if (_stringLength < LongestString)
+            {
+                _string[_stringLength] = b;
+            }
+
+            _stringLength++;
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EndOperatingSystemCommand()
     {
-        if (_string.Count <= LongestString)
+        if (_stringLength <= LongestString)
         {
-            receiver.OperatingSystemCommand(Encoding.UTF8.GetString(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_string)));
+            receiver.OperatingSystemCommand(_string.AsSpan(0, _stringLength));
         }
     }
 
-    private ReadOnlySpan<char> Intermediates()
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void AddIntermediate(byte b)
     {
-        // Intermediates are one or two characters; a chunk-free builder would be more code than this copy.
-        return _intermediates.Length == 0 ? [] : _intermediates.ToString();
+        if (_intermediateCount < IntermediateCapacity)
+        {
+            _intermediates[_intermediateCount] = (char)b;
+        }
+
+        _intermediateCount++;
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private ReadOnlySpan<char> Intermediates() => _intermediates[..Math.Min(_intermediateCount, IntermediateCapacity)];
+
+    [InlineArray(IntermediateCapacity)]
+    private struct IntermediateArray
+    {
+        private char _first;
+    }
+
+    [InlineArray(Utf8Capacity)]
+    private struct Utf8Array
+    {
+        private byte _first;
     }
 }

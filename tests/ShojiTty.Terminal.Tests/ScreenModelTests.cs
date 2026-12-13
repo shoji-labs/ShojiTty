@@ -319,6 +319,58 @@ public class ScreenModelTests
     }
 
     /// <summary>
+    /// A busy screen with its history full takes keystroke echoes, prompt
+    /// redraws, wide text and scrolling without allocating: a garbage
+    /// collection would stall the echo of the next key.
+    /// </summary>
+    [Fact]
+    public void Writing_to_a_busy_screen_allocates_nothing()
+    {
+        const int rows = 10, columns = 40, history = 20, rounds = 1000;
+        var model = Model(rows, columns, history);
+        var busy = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat($"busy {WideA}{WideB} ─│\r\n", rows + history + 1)));
+        var typing = Encoding.UTF8.GetBytes($"{E}[?25l{E}[2K\r{E}[32mPS{E}[0m> git {WideA} ─{E}[38;2;1;2;3mx{E}[0m\r\n{E}[?25h{E}[1;2r{E}M{E}[r{E}[3@{E}[2P{E}[L{E}[M{E}[3 q");
+        model.Write(busy);
+        model.Write(typing);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < rounds; i++)
+        {
+            model.Write(typing);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+    }
+
+    /// <summary>
+    /// What a prompt and a full-screen program send over and over: the same
+    /// title, a saved and restored cursor, the alternate screen, an accented
+    /// letter, a clear. Once the model has seen each, it allocates nothing.
+    /// </summary>
+    [Fact]
+    public void A_prompt_and_a_full_screen_program_allocate_nothing_once_seen()
+    {
+        const int rows = 10, columns = 40, history = 20, rounds = 1000;
+        const string title = "pwsh: ~/src", accented = "é";
+        var model = Model(rows, columns, history);
+        var busy = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("busy\r\n", rows + history + 1)));
+        var prompt = Encoding.UTF8.GetBytes($"{E}]0;{title}\a{E}7{E}[1;1Hcaf{accented}{E}8{E}[?1049h{E}[2Jvim{E}[?1049l{E}[2Jok\r\n");
+        model.Write(busy);
+        model.Write(prompt);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < rounds; i++)
+        {
+            model.Write(prompt);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(title, model.Title);
+    }
+
+    /// <summary>
     /// Whatever arrives, at whatever size: the model never throws, and no row
     /// is left holding half of a wide character.
     /// </summary>

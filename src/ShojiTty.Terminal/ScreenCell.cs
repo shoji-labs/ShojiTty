@@ -3,9 +3,9 @@ namespace ShojiTty.Terminal;
 /// <summary>One cell of a <see cref="ScreenModel"/>: what it shows and how.</summary>
 public readonly record struct ScreenCell
 {
-    internal ScreenCell(GridCell cell)
+    internal ScreenCell(GridCell cell, string text)
     {
-        Text = cell.Text;
+        Text = text;
         Width = cell.Width;
         var a = cell.Attributes;
         (Foreground, Background, UnderlineColor) = (a.Foreground, a.Background, a.UnderlineColor);

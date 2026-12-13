@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Roslyn.Utilities;
 
 namespace ShojiTty.Terminal;
 
@@ -15,6 +16,7 @@ namespace ShojiTty.Terminal;
 /// </remarks>
 internal static partial class CellWidth
 {
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public static int Of(Rune rune)
     {
         var category = Rune.GetUnicodeCategory(rune);
@@ -27,6 +29,7 @@ internal static partial class CellWidth
     }
 
     // Binary search over the sorted [first, last] pairs.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private static bool IsWide(int value)
     {
         int lo = 0, hi = (WideRanges.Length / 2) - 1;
