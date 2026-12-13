@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/shoji-labs/ShojiTty/compare/v0.6.0...v0.6.1) (2026-12-13)
+
+
+### Performance Improvements
+
+* stop typing stalls in the screen model by never allocating on writes ([#29](https://github.com/shoji-labs/ShojiTty/issues/29)) ([1ca8dd5](https://github.com/shoji-labs/ShojiTty/commit/1ca8dd51d23d4f6da9a00c3cea460310b217295a))
+
 ## [0.6.0](https://github.com/shoji-labs/ShojiTty/compare/v0.5.0...v0.6.0) (2026-12-13)
 
 
