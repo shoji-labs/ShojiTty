@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/shoji-labs/ShojiTty/compare/v0.5.0...v0.6.0) (2026-12-13)
+
+
+### Features
+
+* keep a program's screen as cells, with history, like tmux does ([#27](https://github.com/shoji-labs/ShojiTty/issues/27)) ([e7d537e](https://github.com/shoji-labs/ShojiTty/commit/e7d537effb804d77167a1c9cc53deac46f15deab))
+
 ## [0.5.0](https://github.com/shoji-labs/ShojiTty/compare/v0.4.0...v0.5.0) (2026-12-12)
 
 
