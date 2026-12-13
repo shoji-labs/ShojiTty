@@ -342,4 +342,43 @@ public class ViewportProxyTests
     {
         Assert.Equal(["a", $"{E}[24~", $"{E}[<0;1;2M", $"{E}OP", $"{E}x", E], ViewportProxy.InputTokens($"a{E}[24~{E}[<0;1;2M{E}OP{E}x{E}"));
     }
+
+    /// <summary>
+    /// What a keystroke brings back through a multiplexer's pane: an echo, a
+    /// prompt redrawn with colours, the same title, a saved cursor, a link,
+    /// a query. Once seen, drawing it allocates nothing, so no garbage
+    /// collection stalls the echo of the next key.
+    /// </summary>
+    [Fact]
+    public void Drawing_a_prompt_through_the_pane_allocates_nothing()
+    {
+        const int rounds = 1000;
+        const string title = "pwsh: ~/src", link = "8;;https://example.com/";
+        var proxy = Pane();
+        var console = new ArrayBufferWriter<byte>();
+        var replies = new ArrayBufferWriter<byte>();
+        var prompt = Encoding.UTF8.GetBytes(
+            $"{E}[?25l{E}[2K\r{E}[38;2;1;2;3mPS{E}[0m> git あ─{E}[1;32mx{E}]0;{title}\a{E}7{E}[H{E}]{link}{E}\\here{E}]8;;{E}\\{E}8" +
+            $"{E}[3@{E}[2P{E}[K{E}[6n{E}[?1h{E}[3 q{E}(0q{E}(B\r\n{E}[?25h");
+
+        void Frame()
+        {
+            console.ResetWrittenCount();
+            replies.ResetWrittenCount();
+            proxy.Begin(console);
+            proxy.Output(prompt, console, replies);
+            proxy.End(console, focused: true);
+        }
+
+        Frame();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < rounds; i++)
+        {
+            Frame();
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(title, proxy.Title);
+    }
 }
