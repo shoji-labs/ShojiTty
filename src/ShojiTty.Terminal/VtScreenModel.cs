@@ -1,4 +1,5 @@
 using System.Text;
+using Roslyn.Utilities;
 
 namespace ShojiTty.Terminal;
 
@@ -91,8 +92,10 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         return sb.ToString();
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     void IVtSequenceReceiver.Print(Rune character) => Print(Translate(character));
 
+    [PerformanceSensitive(KeystrokeLatency)]
     void IVtSequenceReceiver.PrintAscii(ReadOnlySpan<byte> text)
     {
         if (_insertMode || (_shifted ? _g1 : _g0) == '0')
@@ -108,6 +111,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         PrintAscii(text);
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     void IVtSequenceReceiver.Control(byte control)
     {
         switch (control)
@@ -136,6 +140,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     void IVtSequenceReceiver.Escape(ReadOnlySpan<char> intermediates, char final)
     {
         if (intermediates.Length == 1)
@@ -194,6 +199,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     void IVtSequenceReceiver.ControlSequence(char marker, VtParameters parameters, ReadOnlySpan<char> intermediates, char final)
     {
         if (intermediates.Length > 0)
@@ -227,16 +233,40 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         Dispatch(parameters, final);
     }
 
-    void IVtSequenceReceiver.OperatingSystemCommand(string text)
+    [PerformanceSensitive(KeystrokeLatency)]
+    void IVtSequenceReceiver.OperatingSystemCommand(ReadOnlySpan<byte> text)
     {
         // OSC 0 and 2: the title. OSC 8 (hyperlinks) is not kept yet.
-        var separator = text.IndexOf(';', StringComparison.Ordinal);
-        if (separator > 0 && text.AsSpan(0, separator) is "0" or "2")
+        var separator = text.IndexOf((byte)';');
+        if (separator > 0 && text[..separator] is [(byte)'0'] or [(byte)'2'])
         {
-            Title = text[(separator + 1)..];
+            SetTitle(text[(separator + 1)..]);
         }
     }
 
+    // A prompt sends the same title every time: it becomes a string only when it changes.
+    [PerformanceSensitive(KeystrokeLatency)]
+    private void SetTitle(ReadOnlySpan<byte> title)
+    {
+        if (Title is null || !title.SequenceEqual(_titleUtf8.AsSpan(0, _titleLength)))
+        {
+            KeepTitle(title);
+        }
+    }
+
+    private void KeepTitle(ReadOnlySpan<byte> title)
+    {
+        if (_titleUtf8.Length < title.Length)
+        {
+            _titleUtf8 = new byte[title.Length];
+        }
+
+        title.CopyTo(_titleUtf8);
+        _titleLength = title.Length;
+        Title = Encoding.UTF8.GetString(title);
+    }
+
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Dispatch(VtParameters p, char final)
     {
         var count = p.Count1(0);
@@ -272,6 +302,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Mode(VtParameters p, bool on)
     {
         // The only ANSI mode a screen keeps: IRM (4), insert instead of replace.
@@ -285,6 +316,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void PrivateMode(int mode, bool on)
     {
         switch (mode)
@@ -334,6 +366,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
     }
 
     // Turning one tracking mode off leaves another that is on.
+    [PerformanceSensitive(KeystrokeLatency)]
     private void TrackMouse(MouseTracking tracking, bool on)
     {
         if (on)
@@ -353,6 +386,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         _ => "1003",
     };
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private Rune Translate(Rune character)
     {
         var set = _shifted ? _g1 : _g0;
@@ -362,6 +396,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
             : character;
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void SelectGraphicRendition(VtParameters p)
     {
         if (p.Count == 0)
@@ -394,6 +429,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         }
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private void Rendition(int code)
     {
         var a = _attributes;
@@ -431,6 +467,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
     // 38, 48 and 58 take a colour: 5;n or 2;r;g;b, or the same with colons,
     // where 2 may carry a colour space before r (38:2::r:g:b). Returns the
     // index of the colour's last parameter.
+    [PerformanceSensitive(KeystrokeLatency)]
     private int ExtendedColor(VtParameters p, int i, int code)
     {
         const int Indexed = 5;
@@ -489,6 +526,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         return last;
     }
 
+    [PerformanceSensitive(KeystrokeLatency)]
     private static byte Channel(VtParameters p, int index) => (byte)Math.Clamp(p.Get(index, 0), 0, byte.MaxValue);
 
     // After the cells: what the program had set up, so its next output lands as it would have.

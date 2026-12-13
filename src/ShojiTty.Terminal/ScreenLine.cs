@@ -1,4 +1,5 @@
 using System.Text;
+using Roslyn.Utilities;
 
 namespace ShojiTty.Terminal;
 
@@ -24,10 +25,13 @@ internal struct GridCell
     /// <summary>Blank and with no attributes: what a line holds past its end.</summary>
     public readonly bool IsDefaultBlank => Width == 1 && Code == Space && Attributes == TextAttributes.Defaults;
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public static GridCell Blank(TextAttributes attributes) => new() { Code = Space, Attributes = attributes, Width = 1 };
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public static GridCell Of(int code, int width, TextAttributes attributes) => new() { Code = code, Attributes = attributes, Width = (byte)width };
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public static GridCell RightHalf(TextAttributes attributes) => new() { Attributes = attributes, Width = 0 };
 }
 
@@ -42,10 +46,34 @@ internal sealed class GraphemeTable
 
     private readonly List<string> _clusters = [];
     private readonly Dictionary<string, int> _codes = new(StringComparer.Ordinal);
+    private readonly Dictionary<(int Code, int Mark), int> _combined = [];
 
-    /// <summary>The code of <paramref name="cluster"/>, added when it is new.</summary>
-    public int Code(string cluster)
+    /// <summary>The code of the character <paramref name="code"/> with <paramref name="mark"/> added to it.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    public int Combine(int code, Rune mark)
     {
+        if (!_combined.TryGetValue((code, mark.Value), out var combined))
+        {
+            combined = AddCombined(code, mark);
+        }
+
+        return combined;
+    }
+
+    /// <summary>What the cell shows: " " when blank, "" for the right half of a wide character.</summary>
+    public string Text(GridCell cell) => cell.IsRightHalf ? string.Empty : Text(cell.Code);
+
+    private string Text(int code) => code switch
+    {
+        < 0 => _clusters[-code - 1],
+        < 128 => AsciiText[code],
+        _ => char.ConvertFromUtf32(code),
+    };
+
+    // A cluster met for the first time: its text is the one allocation.
+    private int AddCombined(int code, Rune mark)
+    {
+        var cluster = Text(code) + mark.ToString();
         if (!_codes.TryGetValue(cluster, out var index))
         {
             index = _clusters.Count;
@@ -53,17 +81,10 @@ internal sealed class GraphemeTable
             _codes.Add(cluster, index);
         }
 
-        return -(index + 1);
+        var combined = -(index + 1);
+        _combined.Add((code, mark.Value), combined);
+        return combined;
     }
-
-    /// <summary>What the cell shows: " " when blank, "" for the right half of a wide character.</summary>
-    public string Text(GridCell cell) => cell switch
-    {
-        { IsRightHalf: true } => string.Empty,
-        { Code: < 0 } => _clusters[-cell.Code - 1],
-        { Code: < 128 } => AsciiText[cell.Code],
-        _ => char.ConvertFromUtf32(cell.Code),
-    };
 
     /// <summary>Appends what the cell shows, without allocating for a single character.</summary>
     public void Append(StringBuilder text, GridCell cell)
@@ -106,20 +127,21 @@ internal sealed class ScreenLine
     public ScreenLine(int columns, TextAttributes fill)
     {
         Cells = new GridCell[columns];
-        Array.Fill(Cells, GridCell.Blank(fill));
+        Cells.AsSpan().Fill(GridCell.Blank(fill));
     }
 
     public GridCell[] Cells { get; private set; }
 
     /// <summary>Makes the row blank and <paramref name="columns"/> wide, reusing its cells when it can.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Clear(int columns, TextAttributes fill)
     {
         if (Cells.Length != columns)
         {
-            Cells = new GridCell[columns];
+            NewCells(columns);
         }
 
-        Array.Fill(Cells, GridCell.Blank(fill));
+        Cells.AsSpan().Fill(GridCell.Blank(fill));
         Wrapped = false;
     }
 
@@ -131,10 +153,12 @@ internal sealed class ScreenLine
     /// <summary>Cells up to the last one that is not a default blank.</summary>
     public int Length
     {
+        [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
         get
         {
-            var length = Cells.Length;
-            while (length > 0 && Cells[length - 1].IsDefaultBlank)
+            var cells = Cells.AsSpan();
+            var length = cells.Length;
+            while (length > 0 && cells[length - 1].IsDefaultBlank)
             {
                 length--;
             }
@@ -159,18 +183,21 @@ internal sealed class ScreenLine
     }
 
     /// <summary>Puts <paramref name="cell"/> at <paramref name="column"/>, and its right half after it when it is wide.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Write(int column, GridCell cell)
     {
         SplitWideAt(column);
         SplitWideAt(column + cell.Width);
-        Cells[column] = cell;
+        var cells = Cells.AsSpan();
+        cells[column] = cell;
         if (cell.Width == 2)
         {
-            Cells[column + 1] = GridCell.RightHalf(cell.Attributes);
+            cells[column + 1] = GridCell.RightHalf(cell.Attributes);
         }
     }
 
     /// <summary>Blanks columns <paramref name="from"/> up to (not including) <paramref name="to"/>.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Blank(int from, int to, TextAttributes fill)
     {
         from = Math.Clamp(from, 0, Columns);
@@ -182,10 +209,11 @@ internal sealed class ScreenLine
 
         SplitWideAt(from);
         SplitWideAt(to);
-        Array.Fill(Cells, GridCell.Blank(fill), from, to - from);
+        Cells.AsSpan(from, to - from).Fill(GridCell.Blank(fill));
     }
 
     /// <summary>Inserts <paramref name="count"/> blanks at <paramref name="column"/>; the cells pushed past the end are lost.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Insert(int column, int count, TextAttributes fill)
     {
         count = Math.Min(count, Columns - column);
@@ -196,11 +224,13 @@ internal sealed class ScreenLine
 
         SplitWideAt(column);
         SplitWideAt(Columns - count);
-        Array.Copy(Cells, column, Cells, column + count, Columns - column - count);
-        Array.Fill(Cells, GridCell.Blank(fill), column, count);
+        var cells = Cells.AsSpan(column);
+        cells[..^count].CopyTo(cells[count..]);
+        cells[..count].Fill(GridCell.Blank(fill));
     }
 
     /// <summary>Deletes <paramref name="count"/> cells at <paramref name="column"/>; blanks come in at the end.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Delete(int column, int count, TextAttributes fill)
     {
         count = Math.Min(count, Columns - column);
@@ -211,8 +241,9 @@ internal sealed class ScreenLine
 
         SplitWideAt(column);
         SplitWideAt(column + count);
-        Array.Copy(Cells, column + count, Cells, column, Columns - column - count);
-        Array.Fill(Cells, GridCell.Blank(fill), Columns - count, count);
+        var cells = Cells.AsSpan(column);
+        cells[count..].CopyTo(cells);
+        cells[^count..].Fill(GridCell.Blank(fill));
     }
 
     /// <summary>Makes the row <paramref name="columns"/> wide: cut at the right, or extended with blanks.</summary>
@@ -224,10 +255,10 @@ internal sealed class ScreenLine
         }
 
         var cells = new GridCell[columns];
-        Array.Copy(Cells, cells, Math.Min(Columns, columns));
+        Cells.AsSpan(0, Math.Min(Columns, columns)).CopyTo(cells);
         if (columns > Columns)
         {
-            Array.Fill(cells, GridCell.Blank(TextAttributes.Defaults), Columns, columns - Columns);
+            cells.AsSpan(Columns).Fill(GridCell.Blank(TextAttributes.Defaults));
         }
         else if (cells[columns - 1].Width == 2)
         {
@@ -237,14 +268,19 @@ internal sealed class ScreenLine
         Cells = cells;
     }
 
+    // A row cleared to another width than it had: a resize left it behind.
+    private void NewCells(int columns) => Cells = new GridCell[columns];
+
     // Columns `column - 1` and `column` must not be the halves of one wide
     // character, since something is about to change on one side only: blank both.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void SplitWideAt(int column)
     {
-        if (column > 0 && column < Columns && Cells[column].IsRightHalf)
+        var cells = Cells.AsSpan();
+        if (column > 0 && column < cells.Length && cells[column].IsRightHalf)
         {
-            Cells[column - 1] = GridCell.Blank(Cells[column - 1].Attributes);
-            Cells[column] = GridCell.Blank(Cells[column].Attributes);
+            cells[column - 1] = GridCell.Blank(cells[column - 1].Attributes);
+            cells[column] = GridCell.Blank(cells[column].Attributes);
         }
     }
 }
@@ -265,6 +301,7 @@ internal sealed class LineRing(int capacity)
     public ScreenLine this[int index] => _rows[(_start + index) % _rows.Length];
 
     /// <summary>Keeps <paramref name="row"/>; returns the oldest row when it had to go to make room, for reuse.</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public ScreenLine? Add(ScreenLine row)
     {
         if (capacity == 0)
@@ -290,9 +327,10 @@ internal sealed class LineRing(int capacity)
         return null;
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Clear()
     {
-        Array.Clear(_rows);
+        _rows.AsSpan().Clear();
         _start = 0;
         Count = 0;
     }
