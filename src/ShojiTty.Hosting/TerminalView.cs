@@ -102,6 +102,12 @@ public sealed class TerminalView : IDisposable
     /// <summary>The terminal went away (its window was closed, its client left), on the input thread.</summary>
     public event EventHandler? Closed;
 
+    /// <summary>The view gave its terminal's screen back and draws no more: what drew on it stops.</summary>
+    public event EventHandler? Disposed;
+
+    /// <summary>Whether the view was disposed.</summary>
+    public bool IsDisposed => _disposed;
+
     /// <summary>
     /// Whether the terminal's cursor shows (a prompt is reading). The mouse is
     /// never turned off and on for it: the terminal forgets a drag whose
@@ -279,6 +285,7 @@ public sealed class TerminalView : IDisposable
         _frames?.Dispose(); // the closing frames, in one write
         Terminal.Dispose();
         _stop.Dispose();
+        Disposed?.Invoke(this, EventArgs.Empty);
     }
 
     // Copy on select, as Windows Terminal does; OSC 52 reaches the desktop over SSH too.

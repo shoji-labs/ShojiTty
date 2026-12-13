@@ -1,0 +1,268 @@
+using System.Buffers;
+using ShojiTty.Terminal;
+using ShojiTty.Controls;
+
+namespace ShojiTty.Hosting;
+
+/// <summary>
+/// What a <see cref="RelayedProgram"/>'s host does for it: the program's
+/// console is held somewhere else (a server keeps it, and a copy of its
+/// screen), and the host relays to it.
+/// </summary>
+public interface IProgramRelay
+{
+    /// <summary>Bytes for the program, as typed: keys, mouse reports, answers to its questions. On the UI thread.</summary>
+    void Write(ReadOnlySpan<byte> input);
+
+    /// <summary>The program's console is to be <paramref name="columns"/> by <paramref name="rows"/>. On the UI thread.</summary>
+    void Resize(int columns, int rows);
+
+    /// <summary>
+    /// The program's screen now, as the escape sequences that draw it from
+    /// a blank one (its modes included): what a pane shows when it starts
+    /// showing the program, or after it moved. On the UI thread.
+    /// </summary>
+    ReadOnlyMemory<byte> Screen();
+}
+
+/// <summary>
+/// A program whose console is held elsewhere (by a server, beyond a pipe),
+/// shown in a <see cref="TerminalPane"/> on any number of
+/// <see cref="TerminalView"/>s, or on none. Its output is followed whether
+/// or not it is shown: its questions to the terminal are answered once, its
+/// title and progress are known.
+/// </summary>
+/// <remarks>
+/// The output comes from any thread (<see cref="Output"/>); everything else
+/// happens on the UI thread. The program's size is the host's to decide
+/// (<see cref="Resize"/>): a pane shows the program at the pane's size.
+/// </remarks>
+public sealed class RelayedProgram
+{
+    private readonly UiThread _ui;
+    private readonly IProgramRelay _relay;
+    private readonly ViewportProxy _follower; // every byte, shown or not: modes, questions, title, progress
+    private readonly List<Showing> _showings = [];
+
+    /// <summary>A program of <paramref name="columns"/> by <paramref name="rows"/>, relayed by <paramref name="relay"/>.</summary>
+    public RelayedProgram(UiThread ui, IProgramRelay relay, int columns, int rows)
+    {
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        _relay = relay ?? throw new ArgumentNullException(nameof(relay));
+        _follower = new ViewportProxy(0, 0, Math.Max(1, rows), Math.Max(1, columns));
+        _follower.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>The title the program gave itself (OSC 0/2), if any.</summary>
+    public string? Title => _follower.Title is { Length: > 0 } title ? title : null;
+
+    /// <summary>Its progress (OSC 9;4).</summary>
+    public ProgressState Progress => _follower.Progress;
+
+    /// <summary>Its progress in percent, when known.</summary>
+    public int ProgressPercent => _follower.ProgressPercent;
+
+    /// <summary>Its columns.</summary>
+    public int Columns => _follower.Columns;
+
+    /// <summary>Its rows.</summary>
+    public int Rows => _follower.Rows;
+
+    /// <summary>The title or progress changed, on the UI thread.</summary>
+    public event EventHandler? Changed;
+
+    /// <summary>The program wrote <paramref name="output"/>; from any thread. It is drawn wherever it is shown, in order.</summary>
+    public void Output(ReadOnlySpan<byte> output)
+    {
+        var chunk = output.ToArray();
+        _ui.Post(() => Write(chunk));
+    }
+
+    /// <summary>The program's console is now <paramref name="columns"/> by <paramref name="rows"/>; the host is told.</summary>
+    public void Resize(int columns, int rows)
+    {
+        _ui.VerifyAccess();
+        columns = Math.Max(1, columns);
+        rows = Math.Max(1, rows);
+        if (columns == _follower.Columns && rows == _follower.Rows)
+        {
+            return;
+        }
+
+        _follower.Move(0, 0, rows, columns);
+        _relay.Resize(columns, rows);
+    }
+
+    /// <summary>
+    /// Shows the program in <paramref name="pane"/> of <paramref name="view"/>
+    /// from now on, drawn first from the host's copy of its screen; the pane's
+    /// keys and mouse go to the program. Dispose the result to stop showing it.
+    /// </summary>
+    public IDisposable Show(TerminalView view, TerminalPaneController pane)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ArgumentNullException.ThrowIfNull(pane);
+        _ui.VerifyAccess();
+        var showing = new Showing(this, view, pane);
+        _showings.Add(showing);
+        showing.Redraw();
+        return showing;
+    }
+
+    private void Write(byte[] chunk)
+    {
+        var replies = new ArrayBufferWriter<byte>();
+        _follower.Output(chunk, new ArrayBufferWriter<byte>(), replies);
+        if (replies.WrittenCount > 0)
+        {
+            _relay.Write(replies.WrittenSpan); // answered once, however many panes show it
+        }
+
+        foreach (var showing in _showings)
+        {
+            showing.Draw(chunk);
+        }
+    }
+
+    // The program in one pane of one view: a proxy at the pane's place on
+    // that view's terminal.
+    private sealed class Showing : IDisposable
+    {
+        private readonly RelayedProgram _program;
+        private readonly TerminalView _view;
+        private readonly TerminalPaneController _controller;
+        private readonly ViewportProxy _proxy;
+        private bool _closed;
+
+        public Showing(RelayedProgram program, TerminalView view, TerminalPaneController controller)
+        {
+            _program = program;
+            _view = view;
+            _controller = controller;
+            var area = Pane.ScreenInterior;
+            _proxy = new ViewportProxy(Math.Max(0, area.Row), Math.Max(0, area.Column), Math.Max(1, area.Height), Math.Max(1, area.Width));
+            controller.ProgramInput += OnInput;
+            Pane.GotFocus += OnFocused;
+            Pane.LostFocus += OnUnfocused;
+            view.Arranged += OnArranged;
+            view.Repainted += OnRepainted;
+            view.Disposed += OnViewDisposed;
+        }
+
+        private TerminalPane Pane => _controller.Pane;
+
+        // Whether the pane can be drawn where the proxy thinks it is.
+        private bool Drawable =>
+            !_closed && !Pane.IsMinimised && Pane.IsEffectivelyVisible
+            && _proxy.Top + _proxy.Rows <= _view.Size.Height && _proxy.Left + _proxy.Columns <= _view.Size.Width;
+
+        public void Draw(byte[] chunk)
+        {
+            if (!Drawable)
+            {
+                _proxy.Output(chunk, new ArrayBufferWriter<byte>(), new ArrayBufferWriter<byte>()); // followed, not shown
+                return;
+            }
+
+            using var tx = _view.Terminal.BeginWrite();
+            tx.WritePane(_proxy, chunk, new ArrayBufferWriter<byte>(), Pane.IsFocused);
+        }
+
+        // The pane cleared and drawn from the host's copy of the screen, from a fresh state.
+        public void Redraw()
+        {
+            var area = Pane.ScreenInterior;
+            _proxy.Move(Math.Max(0, area.Row), Math.Max(0, area.Column), Math.Max(1, area.Height), Math.Max(1, area.Width));
+            _proxy.HorizontalMargins = area.Column > 0 || area.Width < _view.Size.Width;
+            _proxy.ResetState();
+            var screen = _program._relay.Screen();
+            if (!Drawable)
+            {
+                _proxy.Output(screen.Span, new ArrayBufferWriter<byte>(), new ArrayBufferWriter<byte>());
+                return;
+            }
+
+            using var tx = _view.Terminal.BeginWrite();
+            tx.ClearPane(_proxy, Pane.IsFocused);
+            tx.WritePane(_proxy, screen.Span, new ArrayBufferWriter<byte>(), Pane.IsFocused);
+        }
+
+        public void Dispose()
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _closed = true;
+            _program._showings.Remove(this);
+            _controller.ProgramInput -= OnInput;
+            Pane.GotFocus -= OnFocused;
+            Pane.LostFocus -= OnUnfocused;
+            _view.Arranged -= OnArranged;
+            _view.Repainted -= OnRepainted;
+            _view.Disposed -= OnViewDisposed;
+        }
+
+        // The terminal was detached: nothing is drawn on it any more.
+        private void OnViewDisposed(object? sender, EventArgs e) => Dispose();
+
+        // Laid out anew (moved, resized, shown again): drawn again in its new place.
+        private void OnArranged(object? sender, EventArgs e)
+        {
+            var area = Pane.ScreenInterior;
+            if (Pane.IsMinimised || !Pane.IsEffectivelyVisible || area.IsEmpty
+                || (area.Row == _proxy.Top && area.Column == _proxy.Left && area.Height == _proxy.Rows && area.Width == _proxy.Columns))
+            {
+                return;
+            }
+
+            Redraw();
+        }
+
+        private void OnRepainted(object? sender, EventArgs e) => Redraw();
+
+        private void OnInput(object? sender, PaneInputEventArgs e)
+        {
+            var program = new ArrayBufferWriter<byte>();
+            switch (e.Input)
+            {
+                case KeyInput key:
+                    _proxy.Key(key, program);
+                    break;
+                case MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown } wheel:
+                    _proxy.Wheel(wheel, program);
+                    break;
+                case MouseInput mouse:
+                    _proxy.Mouse(mouse, program);
+                    break;
+            }
+
+            if (program.WrittenCount > 0)
+            {
+                _program._relay.Write(program.WrittenSpan);
+            }
+        }
+
+        private void OnFocused(object? sender, EventArgs e) => FocusChanged(true);
+
+        private void OnUnfocused(object? sender, EventArgs e) => FocusChanged(false);
+
+        private void FocusChanged(bool focused)
+        {
+            var program = new ArrayBufferWriter<byte>();
+            _proxy.Focus(focused, program);
+            if (program.WrittenCount > 0)
+            {
+                _program._relay.Write(program.WrittenSpan);
+            }
+
+            if (Drawable)
+            {
+                // The cursor handed over: on the program's when focused, hidden otherwise.
+                using var tx = _view.Terminal.BeginWrite();
+                tx.WritePane(_proxy, ReadOnlySpan<byte>.Empty, new ArrayBufferWriter<byte>(), focused);
+            }
+        }
+    }
+}
