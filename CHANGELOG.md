@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/shoji-labs/ShojiTty/compare/v0.6.1...v0.6.2) (2026-12-13)
+
+
+### Performance Improvements
+
+* stop pane redraws from triggering garbage collections ([#31](https://github.com/shoji-labs/ShojiTty/issues/31)) ([8ac3f01](https://github.com/shoji-labs/ShojiTty/commit/8ac3f01cd5b2e05ee53f9974c4993a4c6f93df04))
+
 ## [0.6.1](https://github.com/shoji-labs/ShojiTty/compare/v0.6.0...v0.6.1) (2026-12-13)
 
 
