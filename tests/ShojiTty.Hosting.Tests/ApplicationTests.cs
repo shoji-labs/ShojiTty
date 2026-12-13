@@ -1,4 +1,3 @@
-using System.Text;
 using ShojiTty.Terminal;
 using ShojiTty.Controls;
 
@@ -213,53 +212,6 @@ public class ApplicationTests
         {
             App.Exit();
             await Ended.WaitAsync(Patience);
-        }
-    }
-
-    private sealed class RecordingOutput : ITerminalOutput
-    {
-        private readonly StringBuilder _written = new();
-
-        public string Text
-        {
-            get
-            {
-                lock (_written)
-                {
-                    return _written.ToString();
-                }
-            }
-        }
-
-        public void Write(ReadOnlySpan<byte> frame)
-        {
-            lock (_written)
-            {
-                _written.Append(Encoding.UTF8.GetString(frame));
-            }
-        }
-    }
-
-    private sealed class TypedInput : ITerminalInput
-    {
-        private ITerminalInputSink? _sink;
-
-        public void Start(ITerminalInputSink sink) => _sink = sink;
-
-        public void Type(string text) => _sink!.OnInput(text);
-
-        public void End() => _sink!.OnEnded();
-
-        public void Pause()
-        {
-        }
-
-        public void Unpause()
-        {
-        }
-
-        public void Dispose()
-        {
         }
     }
 }
