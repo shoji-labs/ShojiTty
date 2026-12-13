@@ -2,13 +2,17 @@ using System.Text;
 
 namespace ShojiTty.Terminal;
 
-/// <summary>One cell of a <see cref="ScreenModel"/>'s grid.</summary>
+/// <summary>
+/// One cell of a <see cref="ScreenModel"/>'s grid. It holds no reference, so
+/// the garbage collector never looks inside a row, however much history there
+/// is, and printing allocates nothing.
+/// </summary>
 internal struct GridCell
 {
-    private static readonly string[] AsciiText = CreateAsciiText();
+    private const int Space = ' ';
 
-    /// <summary>The grapheme shown (a character plus any combining marks); " " when blank, "" for the right half of a wide character.</summary>
-    public string Text;
+    /// <summary>The character: a Unicode scalar value, or below 0 a grapheme cluster in the model's <see cref="GraphemeTable"/>.</summary>
+    public int Code;
 
     public TextAttributes Attributes;
 
@@ -18,22 +22,68 @@ internal struct GridCell
     public readonly bool IsRightHalf => Width == 0;
 
     /// <summary>Blank and with no attributes: what a line holds past its end.</summary>
-    public readonly bool IsDefaultBlank => Width == 1 && Text is " " && Attributes == TextAttributes.Defaults;
+    public readonly bool IsDefaultBlank => Width == 1 && Code == Space && Attributes == TextAttributes.Defaults;
 
-    public static GridCell Blank(TextAttributes attributes) => new() { Text = " ", Attributes = attributes, Width = 1 };
+    public static GridCell Blank(TextAttributes attributes) => new() { Code = Space, Attributes = attributes, Width = 1 };
 
-    public static GridCell Of(Rune character, int width, TextAttributes attributes) => new()
+    public static GridCell Of(int code, int width, TextAttributes attributes) => new() { Code = code, Attributes = attributes, Width = (byte)width };
+
+    public static GridCell RightHalf(TextAttributes attributes) => new() { Attributes = attributes, Width = 0 };
+}
+
+/// <summary>
+/// The text of a <see cref="ScreenModel"/>'s cells. A character is its own
+/// code; a character with combining marks is kept here once and its cells
+/// hold its number. Clusters are few, so the table only grows.
+/// </summary>
+internal sealed class GraphemeTable
+{
+    private static readonly string[] AsciiText = CreateAsciiText();
+
+    private readonly List<string> _clusters = [];
+    private readonly Dictionary<string, int> _codes = new(StringComparer.Ordinal);
+
+    /// <summary>The code of <paramref name="cluster"/>, added when it is new.</summary>
+    public int Code(string cluster)
     {
-        Text = character.IsAscii ? AsciiText[character.Value] : character.ToString(),
-        Attributes = attributes,
-        Width = (byte)width,
+        if (!_codes.TryGetValue(cluster, out var index))
+        {
+            index = _clusters.Count;
+            _clusters.Add(cluster);
+            _codes.Add(cluster, index);
+        }
+
+        return -(index + 1);
+    }
+
+    /// <summary>What the cell shows: " " when blank, "" for the right half of a wide character.</summary>
+    public string Text(GridCell cell) => cell switch
+    {
+        { IsRightHalf: true } => string.Empty,
+        { Code: < 0 } => _clusters[-cell.Code - 1],
+        { Code: < 128 } => AsciiText[cell.Code],
+        _ => char.ConvertFromUtf32(cell.Code),
     };
 
-    public static GridCell Ascii(byte character, TextAttributes attributes) => new() { Text = AsciiText[character], Attributes = attributes, Width = 1 };
+    /// <summary>Appends what the cell shows, without allocating for a single character.</summary>
+    public void Append(StringBuilder text, GridCell cell)
+    {
+        if (cell.IsRightHalf)
+        {
+            return;
+        }
 
-    public static GridCell RightHalf(TextAttributes attributes) => new() { Text = string.Empty, Attributes = attributes, Width = 0 };
+        if (cell.Code < 0)
+        {
+            text.Append(_clusters[-cell.Code - 1]);
+            return;
+        }
 
-    // Printing ASCII allocates nothing.
+        Span<char> utf16 = stackalloc char[2];
+        var length = new Rune(cell.Code).EncodeToUtf16(utf16);
+        text.Append(utf16[..length]);
+    }
+
     private static string[] CreateAsciiText()
     {
         var text = new string[128];
@@ -97,15 +147,12 @@ internal sealed class ScreenLine
     public bool IsBlank => !Wrapped && Length == 0;
 
     /// <summary>The row's text, without the spaces at its end.</summary>
-    public string Text()
+    public string Text(GraphemeTable graphemes)
     {
         var text = new StringBuilder(Cells.Length);
         foreach (var cell in Cells)
         {
-            if (!cell.IsRightHalf)
-            {
-                text.Append(cell.Text);
-            }
+            graphemes.Append(text, cell);
         }
 
         return text.ToString().TrimEnd(' ');

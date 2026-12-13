@@ -29,6 +29,7 @@ public sealed partial class ScreenModel
     private const int TabWidth = 8;
 
     private readonly VtSequenceReader _reader;
+    private readonly GraphemeTable _graphemes = new();
     private readonly LineRing _history;
     private List<ScreenLine> _lines;
     private List<ScreenLine>? _mainLines; // the main screen while the alternate one is shown
@@ -113,7 +114,7 @@ public sealed partial class ScreenModel
     public void Write(ReadOnlySpan<byte> output) => _reader.Read(output);
 
     /// <summary>The text of line <paramref name="line"/> (history first, then the screen), without the spaces at its end.</summary>
-    public string LineText(int line) => LineAt(line).Text();
+    public string LineText(int line) => LineAt(line).Text(_graphemes);
 
     /// <summary>Whether line <paramref name="line"/> goes on in the next one: it was wrapped, not ended.</summary>
     public bool IsWrapped(int line) => LineAt(line).Wrapped;
@@ -124,13 +125,13 @@ public sealed partial class ScreenModel
         var row = LineAt(line);
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, row.Columns);
-        return new ScreenCell(row.Cells[column]);
+        return new ScreenCell(row.Cells[column], _graphemes.Text(row.Cells[column]));
     }
 
     /// <summary>The screen as text, a line per row as <c>tmux capture-pane</c> gives it, without the empty rows at its end.</summary>
     public string Text()
     {
-        var rows = _lines.Select(l => l.Text()).ToList();
+        var rows = _lines.Select(l => l.Text(_graphemes)).ToList();
         var count = rows.Count;
         while (count > 0 && rows[count - 1].Length == 0)
         {
@@ -254,7 +255,7 @@ public sealed partial class ScreenModel
             CurrentLine.Insert(_column, width, TextAttributes.Defaults);
         }
 
-        CurrentLine.Write(_column, GridCell.Of(character, width, _attributes));
+        CurrentLine.Write(_column, GridCell.Of(character.Value, width, _attributes));
         _column += width;
         if (_column >= Columns)
         {
@@ -276,7 +277,7 @@ public sealed partial class ScreenModel
             }
 
             var line = CurrentLine;
-            var cell = GridCell.Ascii(b, _attributes);
+            var cell = GridCell.Of(b, 1, _attributes);
             if (line.Cells[_column].Width == 1)
             {
                 line.Cells[_column] = cell;
@@ -309,7 +310,7 @@ public sealed partial class ScreenModel
             column--;
         }
 
-        cells[column].Text += mark.ToString();
+        cells[column].Code = _graphemes.Code(_graphemes.Text(cells[column]) + mark.ToString());
     }
 
     private void WrapLine()
@@ -497,17 +498,7 @@ public sealed partial class ScreenModel
             _lines.RemoveAt(_top);
 
             // The row that leaves, the screen's or the history's oldest, is the new blank one.
-            var reused = keep ? _history.Add(gone) : gone;
-            if (reused is null)
-            {
-                reused = new ScreenLine(Columns, EraseAttributes());
-            }
-            else
-            {
-                reused.Clear(Columns, EraseAttributes());
-            }
-
-            _lines.Insert(_bottom, reused);
+            _lines.Insert(_bottom, Cleared(keep ? _history.Add(gone) : gone));
         }
     }
 
@@ -516,8 +507,9 @@ public sealed partial class ScreenModel
         count = Math.Min(count, _bottom - _top + 1);
         for (var i = 0; i < count; i++)
         {
+            var gone = _lines[_bottom];
             _lines.RemoveAt(_bottom);
-            _lines.Insert(_top, new ScreenLine(Columns, EraseAttributes()));
+            _lines.Insert(_top, Cleared(gone));
         }
     }
 
@@ -531,8 +523,9 @@ public sealed partial class ScreenModel
         count = Math.Min(count, _bottom - _row + 1);
         for (var i = 0; i < count; i++)
         {
+            var gone = _lines[_bottom];
             _lines.RemoveAt(_bottom);
-            _lines.Insert(_row, new ScreenLine(Columns, EraseAttributes()));
+            _lines.Insert(_row, Cleared(gone));
         }
 
         CarriageReturn();
@@ -548,8 +541,9 @@ public sealed partial class ScreenModel
         count = Math.Min(count, _bottom - _row + 1);
         for (var i = 0; i < count; i++)
         {
+            var gone = _lines[_row];
             _lines.RemoveAt(_row);
-            _lines.Insert(_bottom, new ScreenLine(Columns, EraseAttributes()));
+            _lines.Insert(_bottom, Cleared(gone));
         }
 
         CarriageReturn();
@@ -570,7 +564,7 @@ public sealed partial class ScreenModel
                 line.Blank(0, _column + 1, EraseAttributes());
                 break;
             case 2:
-                _lines[_row] = new ScreenLine(Columns, EraseAttributes());
+                line.Clear(Columns, EraseAttributes());
                 break;
         }
     }
@@ -613,7 +607,7 @@ public sealed partial class ScreenModel
 
         for (var row = 0; row <= last; row++)
         {
-            _history.Add(_lines[row]);
+            _lines[row] = Cleared(_history.Add(_lines[row]));
         }
     }
 
@@ -621,8 +615,20 @@ public sealed partial class ScreenModel
     {
         for (var row = from; row < to; row++)
         {
-            _lines[row] = new ScreenLine(Columns, EraseAttributes());
+            _lines[row].Clear(Columns, EraseAttributes());
         }
+    }
+
+    // A row to use as a new blank one: `reused` cleared, or a new row when there is none.
+    private ScreenLine Cleared(ScreenLine? reused)
+    {
+        if (reused is null)
+        {
+            return new ScreenLine(Columns, EraseAttributes());
+        }
+
+        reused.Clear(Columns, EraseAttributes());
+        return reused;
     }
 
     private void EraseCells(int count) => CurrentLine.Blank(_column, _column + count, EraseAttributes());
@@ -692,7 +698,7 @@ public sealed partial class ScreenModel
     // DECALN: the screen full of E, to line a terminal up.
     private void AlignmentTest()
     {
-        var letter = GridCell.Of(new Rune('E'), 1, TextAttributes.Defaults);
+        var letter = GridCell.Of('E', 1, TextAttributes.Defaults);
         foreach (var line in _lines)
         {
             Array.Fill(line.Cells, letter);

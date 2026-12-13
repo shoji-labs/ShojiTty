@@ -319,6 +319,31 @@ public class ScreenModelTests
     }
 
     /// <summary>
+    /// A busy screen with its history full takes keystroke echoes, prompt
+    /// redraws, wide text and scrolling without allocating: a garbage
+    /// collection would stall the echo of the next key.
+    /// </summary>
+    [Fact]
+    public void Writing_to_a_busy_screen_allocates_nothing()
+    {
+        const int rows = 10, columns = 40, history = 20, rounds = 1000;
+        var model = Model(rows, columns, history);
+        var busy = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat($"busy {WideA}{WideB} ─│\r\n", rows + history + 1)));
+        var typing = Encoding.UTF8.GetBytes($"{E}[?25l{E}[2K\r{E}[32mPS{E}[0m> git {WideA} ─{E}[38;2;1;2;3mx{E}[0m\r\n{E}[?25h{E}[1;2r{E}M{E}[r{E}[3@{E}[2P{E}[L{E}[M{E}[3 q");
+        model.Write(busy);
+        model.Write(typing);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < rounds; i++)
+        {
+            model.Write(typing);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+    }
+
+    /// <summary>
     /// Whatever arrives, at whatever size: the model never throws, and no row
     /// is left holding half of a wide character.
     /// </summary>

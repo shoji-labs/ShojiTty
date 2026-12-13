@@ -46,7 +46,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
 
                 Vt.SgrDiff(sb, pen, cell.Attributes);
                 pen = cell.Attributes;
-                sb.Append(cell.Text);
+                _graphemes.Append(sb, cell);
             }
         }
 

@@ -112,7 +112,11 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
     private const int LongestString = 8192;
 
     private readonly VtParameters _parameters = new();
-    private readonly StringBuilder _intermediates = new();
+    // Real sequences have one or two; more are kept count of, not stored.
+    private const int IntermediateCapacity = 4;
+
+    private readonly char[] _intermediates = new char[IntermediateCapacity];
+    private int _intermediateCount;
     private readonly List<byte> _string = [];
     private readonly byte[] _utf8 = new byte[4];
     private State _state;
@@ -270,7 +274,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
     private void EnterEscape()
     {
         _state = State.Escape;
-        _intermediates.Clear();
+        _intermediateCount = 0;
     }
 
     private void EscapeByte(byte b)
@@ -296,7 +300,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
         else if (b <= 0x2F)
         {
-            _intermediates.Append((char)b);
+            AddIntermediate(b);
             _state = State.EscapeIntermediate;
         }
         else if (b == 0x7F)
@@ -308,7 +312,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
             _state = State.ControlSequence;
             _marker = '\0';
             _parameters.Clear();
-            _intermediates.Clear();
+            _intermediateCount = 0;
         }
         else if (_state == State.Escape && b == ']')
         {
@@ -347,11 +351,11 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
         else if (b <= 0x2F)
         {
-            _intermediates.Append((char)b);
+            AddIntermediate(b);
         }
         else if (b <= 0x39)
         {
-            if (_intermediates.Length > 0)
+            if (_intermediateCount > 0)
             {
                 _state = State.ControlSequenceIgnore; // a parameter after an intermediate
             }
@@ -362,7 +366,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
         else if (b is (byte)':' or (byte)';')
         {
-            if (_intermediates.Length > 0)
+            if (_intermediateCount > 0)
             {
                 _state = State.ControlSequenceIgnore;
             }
@@ -374,7 +378,7 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         else if (b <= 0x3F)
         {
             // "<", "=", ">", "?": a private marker, only as the first character.
-            if (_marker == '\0' && _parameters.Count == 0 && _intermediates.Length == 0)
+            if (_marker == '\0' && _parameters.Count == 0 && _intermediateCount == 0)
             {
                 _marker = (char)b;
             }
@@ -475,9 +479,15 @@ internal sealed class VtSequenceReader(IVtSequenceReceiver receiver)
         }
     }
 
-    private ReadOnlySpan<char> Intermediates()
+    private void AddIntermediate(byte b)
     {
-        // Intermediates are one or two characters; a chunk-free builder would be more code than this copy.
-        return _intermediates.Length == 0 ? [] : _intermediates.ToString();
+        if (_intermediateCount < IntermediateCapacity)
+        {
+            _intermediates[_intermediateCount] = (char)b;
+        }
+
+        _intermediateCount++;
     }
+
+    private ReadOnlySpan<char> Intermediates() => _intermediates.AsSpan(0, Math.Min(_intermediateCount, IntermediateCapacity));
 }
