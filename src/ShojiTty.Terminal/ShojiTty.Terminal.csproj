@@ -12,7 +12,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>true</IsPackable>
     <PackageId>ShojiTty.Terminal</PackageId>
-    <Description>Transactional VT terminal output for .NET: record a frame, commit it with a single write. Disposable scopes that must be closed before commit, per-attribute style restore, scroll regions, alternate screen and mouse modes, with escape sequences kept out of application code.</Description>
+    <Description>Transactional VT terminal output for .NET: record a frame, commit it with a single write. Disposable scopes that must be closed before commit, per-attribute style restore, scroll regions, alternate screen and mouse modes, with escape sequences kept out of application code. A screen model keeps a program's output as cells with history, for a terminal multiplexer.</Description>
     <PackageTags>terminal;vt;ansi;console;tui;escape-sequences</PackageTags>
   </PropertyGroup>
 

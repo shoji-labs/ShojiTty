@@ -23,6 +23,7 @@ public static class SelfTest
         failed += Check("Markdown lays out a heading", HeadingIsLaidOut);
         failed += Check("Syntax colours a C# keyword", KeywordIsColoured);
         failed += Check("Pty runs a program on a pseudo console", ProgramRunsOnAPseudoConsole);
+        failed += Check("Terminal keeps a program's screen, wide characters too", ScreenModelKeepsTheScreen);
         return failed;
     }
 
@@ -54,6 +55,15 @@ public static class SelfTest
         var surface = new Surface(rows, columns);
         screen.Render(surface);
         return surface.RowText(titleRow).Contains(title, StringComparison.Ordinal);
+    }
+
+    private static bool ScreenModelKeepsTheScreen()
+    {
+        const int rows = 2, columns = 4, history = 10;
+        const string text = "あa";
+        var model = new ScreenModel(rows, columns, history);
+        model.Write(Encoding.UTF8.GetBytes(text));
+        return model.LineText(0) == text && model.Cell(0, 0).Width == 2;
     }
 
     private static bool HeadingIsLaidOut()
