@@ -13,6 +13,9 @@ public enum TaskBarPosition
 
     /// <summary>At the bottom, entries on the right (Windows 7).</summary>
     BottomRight,
+
+    /// <summary>At the bottom, entries on the left and the clock on the right (tmux's status line).</summary>
+    BottomLeft,
 }
 
 /// <summary>
@@ -76,6 +79,9 @@ public sealed class TaskBar : Element
 
     /// <summary>The entries, in order.</summary>
     public IList<TaskBarEntry> Entries { get; } = new List<TaskBarEntry>();
+
+    /// <summary>Text on the left, before the entries (tmux's <c>[session]</c>).</summary>
+    public string Left { get; set; } = string.Empty;
 
     /// <summary>Text on the right (the clock), shown when there is room.</summary>
     public string Right { get; set; } = string.Empty;
@@ -147,6 +153,7 @@ public sealed class TaskBar : Element
         }
 
         canvas.Fill(new Rect(0, 0, 1, canvas.Width), ' ', BarStyle);
+        var left = canvas.Write(0, 0, Left, BarStyle);
         var right = Right.Length > 0 ? " " + Right + " " : string.Empty;
         var rightWidth = TextCells.Width(right);
         var widths = Entries.Select(e => TextCells.Width(TextOf(e))).ToList();
@@ -154,9 +161,9 @@ public sealed class TaskBar : Element
         var room = canvas.Width - rightWidth;
         var column = Position switch
         {
-            TaskBarPosition.BottomCenter => Math.Max(0, (canvas.Width - total) / 2),
-            TaskBarPosition.BottomRight => Math.Max(0, room - total),
-            _ => 0,
+            TaskBarPosition.BottomCenter => Math.Max(left, (canvas.Width - total) / 2),
+            TaskBarPosition.BottomRight => Math.Max(left, room - total),
+            _ => left,
         };
 
         for (var i = 0; i < Entries.Count && column < canvas.Width; i++)

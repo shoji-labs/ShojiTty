@@ -286,6 +286,7 @@ public class WindowTests
     [InlineData(TaskBarPosition.Top, 0)]
     [InlineData(TaskBarPosition.BottomRight, -1)]
     [InlineData(TaskBarPosition.BottomCenter, -2)]
+    [InlineData(TaskBarPosition.BottomLeft, 0)]
     public void The_taskbar_aligns_its_entries_by_position(TaskBarPosition position, int expected)
     {
         var screen = NewScreen();
@@ -298,6 +299,23 @@ public class WindowTests
         var start = surface.RowText(0).IndexOf('●', StringComparison.Ordinal) - 1;
         var width = TextCells.Width(TaskBar.TextOf(bar.Entries[0]));
         Assert.Equal(expected switch { 0 => 0, -1 => 60 - width, _ => (60 - width) / 2 }, start);
+    }
+
+    [Fact]
+    public void The_left_label_comes_before_the_entries()
+    {
+        const int width = 60;
+        const string label = "[work] ";
+        var screen = NewScreen(width: width);
+        var bar = screen.Add(new TaskBar { Position = TaskBarPosition.BottomLeft, Left = label, Right = "09:05", Bounds = new Rect(0, 0, 1, width) });
+        bar.Entries.Add(new TaskBarEntry("0:pwsh*"));
+        var surface = new Surface(20, width);
+
+        screen.Render(surface);
+
+        var row = surface.RowText(0);
+        Assert.StartsWith(label + TaskBar.TextOf(bar.Entries[0]), row, StringComparison.Ordinal);
+        Assert.EndsWith(" 09:05 ", row, StringComparison.Ordinal);
     }
 
     [Fact]
