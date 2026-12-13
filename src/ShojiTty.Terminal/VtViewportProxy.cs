@@ -1,6 +1,10 @@
 using System.Buffers;
+using System.Buffers.Text;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Unicode;
+using Roslyn.Utilities;
 
 namespace ShojiTty.Terminal;
 
@@ -33,6 +37,11 @@ namespace ShojiTty.Terminal;
 /// (<see cref="Input"/>).</item>
 /// <item>Anything not understood is dropped, never passed through.</item>
 /// </list>
+/// <para>
+/// Drawing allocates nothing once the proxy has seen what it draws: the
+/// output path is [PerformanceSensitive], so a pane's echo never waits for
+/// a garbage collection.
+/// </para>
 /// <para>Not thread-safe: one writer at a time (the host's output lock).</para>
 /// </remarks>
 public sealed class ViewportProxy
@@ -40,9 +49,32 @@ public sealed class ViewportProxy
     private const byte Esc = 0x1B;
     private const string Csi = "\u001b[";
 
-    private readonly StringBuilder _sequence = new();
-    private readonly List<string> _rendition = [];
-    private readonly byte[] _utf8 = new byte[4];
+    // A control sequence longer than this is garbage, and dropped.
+    private const int LongestControlSequence = 256;
+
+    // An OSC longer than this is cut there.
+    private const int LongestString = 1 << 20;
+
+    // Room for the sequences the proxy writes: ESC [ and up to three numbers, separators and a final.
+    private const int LongestWrite = 48;
+
+    // The longest UTF-8 encoding of a character.
+    private const int Utf8Capacity = 4;
+
+    // A sequence's intermediates: what ends its parameters.
+    private static readonly SearchValues<byte> Intermediates = SearchValues.Create(" !\"#$%&'*+"u8);
+
+    private readonly Saved _saved = new();
+    private readonly Saved _alternateSaved = new();
+    private byte[] _sequence = new byte[LongestControlSequence * 2];
+    private int _sequenceLength;
+    private byte[] _rendition = new byte[LongestControlSequence]; // the program's SGR since its last reset, as written: ESC [ ... m, in order
+    private int _renditionLength;
+    private byte[] _link = []; // the program's open hyperlink (OSC 8 text), closed in End and reopened in Begin
+    private int _linkLength;
+    private byte[] _titleUtf8 = [];
+    private int _titleLength;
+    private Utf8Array _utf8;
     private IBufferWriter<byte> _console = null!;
     private IBufferWriter<byte> _replies = null!;
     private State _state;
@@ -59,9 +91,6 @@ public sealed class ViewportProxy
     private bool _originMode;
     private bool _autoWrap = true;
     private char _g0 = 'B';
-    private string? _link; // the program's open hyperlink (OSC 8 text), closed in End and reopened in Begin
-    private Saved? _saved;
-    private Saved? _alternateSaved;
     private int _mouseTracking;
     private bool _sgrMouse;
     private bool _changed;
@@ -86,7 +115,8 @@ public sealed class ViewportProxy
     // reads characters, not bytes, so the whole character is the sequence's
     // (an ESC before "…" takes all of it), never printed as stray bytes.
     private int _skipContinuation;
-    private byte[]? _lastPrinted; // the character REP (CSI n b) repeats
+    private Utf8Array _lastPrinted; // the character REP (CSI n b) repeats
+    private int _lastPrintedLength;
 
     /// <summary>The pane's top row on the real terminal (0-based).</summary>
     public int Top { get; private set; }
@@ -111,14 +141,30 @@ public sealed class ViewportProxy
     public bool ProgramHorizontalMargins => _horizontalMarginMode;
 
     // The real terminal needs left/right margins for a narrow pane, or when the program set its own.
-    private bool UsesHorizontalMargins => HorizontalMargins || _horizontalMarginMode;
+    private bool UsesHorizontalMargins
+    {
+        [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+        get => HorizontalMargins || _horizontalMarginMode;
+    }
 
     // The column wrapping and carriage returns stop at: the program's margins when the cursor is inside them.
-    private bool InsideHorizontalMargins => _column >= _marginLeft && _column <= _marginRight;
+    private bool InsideHorizontalMargins
+    {
+        [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+        get => _column >= _marginLeft && _column <= _marginRight;
+    }
 
-    private int RightEdge => InsideHorizontalMargins ? _marginRight : Columns;
+    private int RightEdge
+    {
+        [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+        get => InsideHorizontalMargins ? _marginRight : Columns;
+    }
 
-    private int LeftEdge => InsideHorizontalMargins ? _marginLeft : 1;
+    private int LeftEdge
+    {
+        [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+        get => InsideHorizontalMargins ? _marginLeft : 1;
+    }
 
     /// <summary>The program's cursor (1-based, in its viewport).</summary>
     public (int Row, int Column) Cursor => (_row, _column);
@@ -167,6 +213,7 @@ public sealed class ViewportProxy
     /// to match). The margins become the whole viewport; the cursor stays,
     /// clamped.
     /// </summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Move(int top, int left, int rows, int columns)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(top);
@@ -187,26 +234,28 @@ public sealed class ViewportProxy
     /// Before the program's output: the real terminal takes the program's
     /// state (margins, wrap handled here, character set, rendition, cursor).
     /// </summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Begin(IBufferWriter<byte> console)
     {
         ArgumentNullException.ThrowIfNull(console);
         _console = console;
-        Emit(Csi + "?7l"); // wrapping is done here, at the pane's edge
+        Emit("\u001b[?7l"u8); // wrapping is done here, at the pane's edge
         if (UsesHorizontalMargins)
         {
-            Emit($"{Csi}?69h{Csi}{Left + _marginLeft};{Left + _marginRight}s");
+            Emit("\u001b[?69h"u8);
+            Sequence(_console, Left + _marginLeft, Left + _marginRight, "s"u8);
         }
 
-        Emit($"{Csi}{Top + _marginTop};{Top + _marginBottom}r");
+        Sequence(_console, Top + _marginTop, Top + _marginBottom, "r"u8);
         if (_g0 != 'B')
         {
-            Emit("\u001b(" + _g0);
+            Designation(_g0);
         }
 
         ReplayRendition();
-        if (_link is not null)
+        if (_linkLength > 0)
         {
-            Emit($"\u001b]{_link}\u001b\\");
+            StringCommand(_link.AsSpan(0, _linkLength));
         }
 
         MoveCursor();
@@ -217,36 +266,38 @@ public sealed class ViewportProxy
     /// <paramref name="focused"/>, the real cursor is left on the program's,
     /// with its shape and visibility; otherwise hidden.
     /// </summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void End(IBufferWriter<byte> console, bool focused)
     {
         ArgumentNullException.ThrowIfNull(console);
         _console = console;
-        Emit(Csi + "0m");
-        if (_link is not null)
+        Emit("\u001b[0m"u8);
+        if (_linkLength > 0)
         {
-            Emit("\u001b]8;;\u001b\\");
+            Emit("\u001b]8;;\u001b\\"u8);
         }
 
         if (_g0 != 'B')
         {
-            Emit("\u001b(B");
+            Emit("\u001b(B"u8);
         }
 
-        Emit(Csi + "r");
+        Emit("\u001b[r"u8);
         if (UsesHorizontalMargins)
         {
-            Emit(Csi + "?69l");
+            Emit("\u001b[?69l"u8);
         }
 
-        Emit(Csi + "?7h");
+        Emit("\u001b[?7h"u8);
         if (focused)
         {
             MoveCursor();
-            Emit($"{Csi}{CursorShape} q{Csi}?25{(CursorVisible ? 'h' : 'l')}");
+            Sequence(_console, CursorShape, " q"u8);
+            Emit(CursorVisible ? "\u001b[?25h"u8 : "\u001b[?25l"u8);
         }
         else
         {
-            Emit($"{Csi}0 q{Csi}?25l");
+            Emit("\u001b[0 q\u001b[?25l"u8);
         }
     }
 
@@ -256,13 +307,14 @@ public sealed class ViewportProxy
     /// recorded stream is replayed into an erased pane, so it lands where it
     /// first did.
     /// </summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void ResetState()
     {
-        _rendition.Clear();
+        _renditionLength = 0;
         (_row, _column, _pendingWrap, _marginTop, _marginBottom, _originMode, _autoWrap, _g0) = (1, 1, false, 1, Rows, false, true, 'B');
         (_horizontalMarginMode, _marginLeft, _marginRight) = (false, 1, Columns);
         (_mouseTracking, _sgrMouse, WantsFocus, ApplicationCursorKeys, BracketedPaste, CursorShape) = (0, false, false, false, false, 0);
-        (_saved, _alternateSaved, _link, AlternateScreen, CursorVisible) = (null, null, null, false, true);
+        (_saved.IsSet, _alternateSaved.IsSet, _linkLength, AlternateScreen, CursorVisible) = (false, false, 0, false, true);
         _state = State.Ground;
         _utf8Expected = 0;
     }
@@ -272,6 +324,7 @@ public sealed class ViewportProxy
     /// PSReadLine straight on the console): take it from the terminal
     /// (0-based terminal coordinates), clamped to the viewport.
     /// </summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Place(int terminalRow, int terminalColumn)
     {
         _row = Math.Clamp(terminalRow - Top + 1, 1, Rows);
@@ -280,6 +333,7 @@ public sealed class ViewportProxy
     }
 
     /// <summary>Erases the pane (between <see cref="Begin"/> and <see cref="End"/>, or alone).</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Clear(IBufferWriter<byte> console)
     {
         ArgumentNullException.ThrowIfNull(console);
@@ -295,6 +349,7 @@ public sealed class ViewportProxy
     /// <see cref="Begin"/> and <see cref="End"/>; a sequence split across
     /// calls is carried over.
     /// </summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public void Output(ReadOnlySpan<byte> output, IBufferWriter<byte> console, IBufferWriter<byte> replies)
     {
         ArgumentNullException.ThrowIfNull(console);
@@ -302,9 +357,28 @@ public sealed class ViewportProxy
         _console = console;
         _replies = replies;
         _changed = false;
-        foreach (var b in output)
+        var i = 0;
+        while (i < output.Length)
         {
-            Step(b);
+            if (_state == State.Ground && _utf8Expected == 0 && _skipContinuation == 0)
+            {
+                var rest = output[i..];
+                var run = rest.IndexOfAnyExceptInRange((byte)0x20, (byte)0x7E);
+                if (run < 0)
+                {
+                    run = rest.Length;
+                }
+
+                if (run > 0)
+                {
+                    PrintAscii(rest[..run]);
+                    i += run;
+                    continue;
+                }
+            }
+
+            Step(output[i]);
+            i++;
         }
 
         if (_changed)
@@ -524,6 +598,7 @@ public sealed class ViewportProxy
 
     // --- output ---------------------------------------------------------
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Step(byte b)
     {
         if (_skipContinuation > 0)
@@ -575,11 +650,11 @@ public sealed class ViewportProxy
             case State.EscapeIntermediate:
                 if (b is >= 0x20 and <= 0x2F)
                 {
-                    _sequence.Append((char)b);
+                    Append(b);
                 }
                 else if (b is >= 0x30 and <= 0x7E)
                 {
-                    Designate(_sequence.ToString(), (char)b);
+                    Designate(SequenceSpan, (char)b);
                     _state = State.Ground;
                 }
                 else if (b == Esc)
@@ -600,9 +675,9 @@ public sealed class ViewportProxy
                 if (b is >= 0x40 and <= 0x7E)
                 {
                     _state = State.Ground;
-                    ControlSequence(_sequence.ToString(), (char)b);
+                    ControlSequence(SequenceSpan, (char)b);
                 }
-                else if (b is 0x18 or 0x1A || _sequence.Length > 256)
+                else if (b is 0x18 or 0x1A || _sequenceLength > LongestControlSequence)
                 {
                     _state = State.Ground; // CAN/SUB abort, or garbage
                 }
@@ -612,7 +687,7 @@ public sealed class ViewportProxy
                 }
                 else if (b >= 0x20)
                 {
-                    _sequence.Append((char)b);
+                    Append(b);
                 }
                 else
                 {
@@ -624,7 +699,7 @@ public sealed class ViewportProxy
                 if (b == 0x07)
                 {
                     _state = State.Ground;
-                    OperatingSystemCommand(_sequence.ToString());
+                    OperatingSystemCommand(SequenceSpan);
                 }
                 else if (b is 0x0A or 0x0D or 0x18 or 0x1A)
                 {
@@ -641,9 +716,9 @@ public sealed class ViewportProxy
                 {
                     _state = State.OscEscape;
                 }
-                else if (_sequence.Length < 1 << 20)
+                else if (_sequenceLength < LongestString)
                 {
-                    _sequence.Append((char)b); // bytes: decoded as UTF-8 at the end
+                    Append(b); // bytes: decoded as UTF-8 at the end
                 }
 
                 break;
@@ -651,7 +726,7 @@ public sealed class ViewportProxy
                 _state = State.Ground;
                 if (b == '\\')
                 {
-                    OperatingSystemCommand(_sequence.ToString());
+                    OperatingSystemCommand(SequenceSpan);
                 }
                 else
                 {
@@ -676,6 +751,24 @@ public sealed class ViewportProxy
         }
     }
 
+    private ReadOnlySpan<byte> SequenceSpan
+    {
+        [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+        get => _sequence.AsSpan(0, _sequenceLength);
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void Append(byte b)
+    {
+        if (_sequenceLength == _sequence.Length)
+        {
+            _sequence = Grown(_sequence, _sequenceLength + 1);
+        }
+
+        _sequence[_sequenceLength++] = b;
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Ground(byte b)
     {
         if (_utf8Expected > 0)
@@ -686,7 +779,7 @@ public sealed class ViewportProxy
                 if (_utf8Length == _utf8Expected)
                 {
                     _utf8Expected = 0;
-                    Print(_utf8.AsSpan(0, _utf8Length));
+                    Print(_utf8[.._utf8Length]);
                 }
 
                 return;
@@ -704,8 +797,7 @@ public sealed class ViewportProxy
         }
         else if (b is >= 0x20 and < 0x7F)
         {
-            Span<byte> one = [b];
-            Print(one);
+            PrintAscii(new ReadOnlySpan<byte>(in b));
         }
         else if (b == Esc)
         {
@@ -721,6 +813,7 @@ public sealed class ViewportProxy
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Control(byte b)
     {
         switch (b)
@@ -752,6 +845,7 @@ public sealed class ViewportProxy
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EscapeByte(byte b)
     {
         if (b < 0x20 && b is not (Esc or 0x18 or 0x1A))
@@ -760,7 +854,7 @@ public sealed class ViewportProxy
             return;
         }
 
-        _sequence.Clear();
+        _sequenceLength = 0;
         _state = State.Ground;
         switch ((char)b)
         {
@@ -774,7 +868,7 @@ public sealed class ViewportProxy
                 _state = State.Ignore; // DCS, SOS, PM, APC: never passed on
                 break;
             case '7':
-                Save(ref _saved);
+                Save(_saved);
                 break;
             case '8':
                 Restore(_saved);
@@ -795,7 +889,7 @@ public sealed class ViewportProxy
             case '=' or '>':
                 break; // keypad modes: keys are translated in Input
             case >= ' ' and <= '/':
-                _sequence.Append((char)b);
+                Append(b);
                 _state = State.EscapeIntermediate;
                 break;
             case (char)Esc:
@@ -806,15 +900,27 @@ public sealed class ViewportProxy
         }
     }
 
-    private void Designate(string intermediates, char final)
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void Designate(ReadOnlySpan<byte> intermediates, char final)
     {
-        if (intermediates == "(" && final is 'B' or '0' or 'A')
+        if (intermediates is [(byte)'('] && final is 'B' or '0' or 'A')
         {
             _g0 = final;
-            Emit("\u001b(" + final);
+            Designation(final);
         }
     }
 
+    // ESC ( set: the character set G0 is.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void Designation(char set)
+    {
+        Emit("\u001b("u8);
+        var span = _console.GetSpan(1);
+        span[0] = (byte)set;
+        _console.Advance(1);
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Print(ReadOnlySpan<byte> character)
     {
         var decoded = Rune.DecodeFromUtf8(character, out var rune, out _) == OperationStatus.Done;
@@ -823,11 +929,13 @@ public sealed class ViewportProxy
             return; // a C1 control as UTF-8: not a character, and never passed on (a terminal might take it for CSI)
         }
 
-        _lastPrinted = character.ToArray(); // REP repeats it
+        Span<byte> printed = _lastPrinted;
+        character.CopyTo(printed); // REP repeats it
+        _lastPrintedLength = character.Length;
         var width = decoded ? CellWidth.Of(rune) : 1;
         if (width == 0)
         {
-            EmitBytes(character); // combining: joins the previous cell
+            Emit(character); // combining: joins the previous cell
             return;
         }
 
@@ -848,7 +956,7 @@ public sealed class ViewportProxy
             _pendingWrap = false;
         }
 
-        EmitBytes(character);
+        Emit(character);
         _column += width;
         if (_column > right)
         {
@@ -857,13 +965,54 @@ public sealed class ViewportProxy
         }
     }
 
+    // What Print does for each of these characters, one cell each, with the
+    // characters between two cursor moves written together.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void PrintAscii(ReadOnlySpan<byte> text)
+    {
+        _lastPrinted[0] = text[^1];
+        _lastPrintedLength = 1;
+        var unwritten = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var right = RightEdge;
+            if (_pendingWrap || _column > right)
+            {
+                Emit(text[unwritten..i]);
+                unwritten = i;
+                if (_autoWrap)
+                {
+                    _column = LeftEdge;
+                    LineFeed();
+                }
+                else
+                {
+                    _column = right;
+                    MoveCursor();
+                }
+
+                _pendingWrap = false;
+            }
+
+            _column++;
+            if (_column > right)
+            {
+                _column = right;
+                _pendingWrap = true;
+            }
+        }
+
+        Emit(text[unwritten..]);
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void LineFeed()
     {
         _pendingWrap = false;
         if (_row == _marginBottom)
         {
             MoveCursor();
-            Emit("\n"); // at the bottom margin: the terminal scrolls the region
+            Emit("\n"u8); // at the bottom margin: the terminal scrolls the region
         }
         else if (_row < Rows)
         {
@@ -873,13 +1022,14 @@ public sealed class ViewportProxy
         MoveCursor();
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void ReverseIndex()
     {
         _pendingWrap = false;
         if (_row == _marginTop)
         {
             MoveCursor();
-            Emit("\u001bM"); // at the top margin: the region scrolls down
+            Emit("\u001bM"u8); // at the top margin: the region scrolls down
         }
         else if (_row > 1)
         {
@@ -889,23 +1039,23 @@ public sealed class ViewportProxy
         MoveCursor();
     }
 
-    private void ControlSequence(string body, char final)
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void ControlSequence(ReadOnlySpan<byte> body, char final)
     {
-        var prefix = body.Length > 0 && body[0] is '?' or '>' or '<' or '=' ? body[0] : '\0';
+        var prefix = body.Length > 0 && body[0] is (byte)'?' or (byte)'>' or (byte)'<' or (byte)'=' ? (char)body[0] : '\0';
         var rest = prefix == '\0' ? body : body[1..];
-        var intermediateStart = rest.IndexOfAny([' ', '!', '"', '#', '$', '%', '&', '\'', '*', '+']);
-        var intermediates = intermediateStart < 0 ? string.Empty : rest[intermediateStart..];
-        var parameters = intermediateStart < 0 ? rest : rest[..intermediateStart];
-        var p = Parameters(parameters);
-        int P(int index, int fallback) => index < p.Length && p[index] > 0 ? p[index] : fallback;
+        var intermediateStart = rest.IndexOfAny(Intermediates);
+        var intermediates = intermediateStart < 0 ? [] : rest[intermediateStart..];
+        var p = intermediateStart < 0 ? rest : rest[..intermediateStart];
+        var count = ParameterCount(p);
 
         if (prefix == '?')
         {
             if (intermediates.Length == 0 && final is 'h' or 'l')
             {
-                foreach (var mode in p)
+                for (var i = 0; i < count; i++)
                 {
-                    PrivateMode(mode, final == 'h');
+                    PrivateMode(Parameter(p, i), final == 'h');
                 }
             }
 
@@ -916,7 +1066,7 @@ public sealed class ViewportProxy
         {
             if (final == 'c')
             {
-                Write(_replies, "\u001b[>0;10;1c");
+                Write(_replies, "\u001b[>0;10;1c"u8);
             }
 
             return;
@@ -927,9 +1077,9 @@ public sealed class ViewportProxy
             return;
         }
 
-        if (intermediates == " " && final == 'q')
+        if (intermediates is [(byte)' '] && final == 'q')
         {
-            CursorShape = P(0, 0);
+            CursorShape = P(p, 0, 0);
             return;
         }
 
@@ -941,71 +1091,71 @@ public sealed class ViewportProxy
         switch (final)
         {
             case 'm':
-                Rendition(parameters);
+                Rendition(p);
                 break;
             case 'H' or 'f':
-                SetRow(P(0, 1));
-                SetColumn(P(1, 1));
+                SetRow(P(p, 0, 1));
+                SetColumn(P(p, 1, 1));
                 Moved();
                 break;
             case 'A':
-                _row = Math.Max(_row - P(0, 1), _row >= _marginTop ? _marginTop : 1);
+                _row = Math.Max(_row - P(p, 0, 1), _row >= _marginTop ? _marginTop : 1);
                 Moved();
                 break;
             case 'B' or 'e':
-                _row = Math.Min(_row + P(0, 1), _row <= _marginBottom ? _marginBottom : Rows);
+                _row = Math.Min(_row + P(p, 0, 1), _row <= _marginBottom ? _marginBottom : Rows);
                 Moved();
                 break;
             case 'C' or 'a':
-                _column = Math.Min(RightEdge, _column + P(0, 1));
+                _column = Math.Min(RightEdge, _column + P(p, 0, 1));
                 Moved();
                 break;
             case 'D':
-                _column = Math.Max(LeftEdge, _column - P(0, 1));
+                _column = Math.Max(LeftEdge, _column - P(p, 0, 1));
                 Moved();
                 break;
             case 'E':
-                _row = Math.Min(_row + P(0, 1), _row <= _marginBottom ? _marginBottom : Rows);
+                _row = Math.Min(_row + P(p, 0, 1), _row <= _marginBottom ? _marginBottom : Rows);
                 _column = 1;
                 Moved();
                 break;
             case 'F':
-                _row = Math.Max(_row - P(0, 1), _row >= _marginTop ? _marginTop : 1);
+                _row = Math.Max(_row - P(p, 0, 1), _row >= _marginTop ? _marginTop : 1);
                 _column = 1;
                 Moved();
                 break;
             case 'G' or '`':
-                SetColumn(P(0, 1));
+                SetColumn(P(p, 0, 1));
                 Moved();
                 break;
             case 'd':
-                SetRow(P(0, 1));
+                SetRow(P(p, 0, 1));
                 Moved();
                 break;
             case 'J':
-                EraseDisplay(p.Length > 0 ? p[0] : 0);
+                EraseDisplay(count > 0 ? Parameter(p, 0) : 0);
                 break;
             case 'K':
-                EraseLine(p.Length > 0 ? p[0] : 0);
+                EraseLine(count > 0 ? Parameter(p, 0) : 0);
                 break;
             case 'X':
-                Emit($"{Csi}{Math.Min(P(0, 1), Columns - _column + 1)}X");
+                Sequence(_console, Math.Min(P(p, 0, 1), Columns - _column + 1), "X"u8);
                 break;
             case 'b':
                 // REP: the last character again, printed here so the wrap
                 // and the cursor are worked out as for any text.
-                if (_lastPrinted is { } repeated)
+                if (_lastPrintedLength > 0)
                 {
-                    for (var i = Math.Min(P(0, 1), Rows * Columns); i > 0; i--)
+                    for (var i = Math.Min(P(p, 0, 1), Rows * Columns); i > 0; i--)
                     {
-                        Print(repeated);
+                        Print(_lastPrinted[.._lastPrintedLength]);
                     }
                 }
 
                 break;
             case 'I':
                 // CHT: forward to the next tab stops (every 8 columns, as HT).
-                for (var i = P(0, 1); i > 0; i--)
+                for (var i = P(p, 0, 1); i > 0; i--)
                 {
                     Control(0x09);
                 }
@@ -1013,7 +1163,7 @@ public sealed class ViewportProxy
                 break;
             case 'Z':
                 // CBT: back to the previous tab stops.
-                for (var i = P(0, 1); i > 0 && _column > LeftEdge; i--)
+                for (var i = P(p, 0, 1); i > 0 && _column > LeftEdge; i--)
                 {
                     _column = Math.Max(LeftEdge, ((_column - 2) / 8 * 8) + 1);
                 }
@@ -1021,33 +1171,33 @@ public sealed class ViewportProxy
                 Moved();
                 break;
             case '@' or 'P':
-                Emit($"{Csi}{P(0, 1)}{final}"); // inside the left/right margins
+                Sequence(_console, P(p, 0, 1), final); // inside the left/right margins
                 break;
             case 'L' or 'M':
                 if (_row >= _marginTop && _row <= _marginBottom)
                 {
-                    Emit($"{Csi}{P(0, 1)}{final}");
+                    Sequence(_console, P(p, 0, 1), final);
                     _column = 1;
                     MoveCursor();
                 }
 
                 break;
             case 'S' or 'T':
-                if (p.Length <= 1)
+                if (count <= 1)
                 {
-                    Emit($"{Csi}{P(0, 1)}{final}");
+                    Sequence(_console, P(p, 0, 1), final);
                     MoveCursor();
                 }
 
                 break;
             case 'r':
-                var top = P(0, 1);
-                var bottom = Math.Min(P(1, Rows), Rows);
+                var top = P(p, 0, 1);
+                var bottom = Math.Min(P(p, 1, Rows), Rows);
                 if (top < bottom)
                 {
                     _marginTop = top;
                     _marginBottom = bottom;
-                    Emit($"{Csi}{Top + top};{Top + bottom}r");
+                    Sequence(_console, Top + top, Top + bottom, "r"u8);
                     _row = _originMode ? top : 1;
                     _column = 1;
                     Moved();
@@ -1058,21 +1208,22 @@ public sealed class ViewportProxy
                 if (_horizontalMarginMode)
                 {
                     // DECSLRM: the program's left/right margins, translated in Begin.
-                    var leftMargin = P(0, 1);
-                    var rightMargin = Math.Min(P(1, Columns), Columns);
+                    var leftMargin = P(p, 0, 1);
+                    var rightMargin = Math.Min(P(p, 1, Columns), Columns);
                     if (leftMargin < rightMargin)
                     {
                         _marginLeft = leftMargin;
                         _marginRight = rightMargin;
-                        Emit($"{Csi}?69h{Csi}{Left + leftMargin};{Left + rightMargin}s");
+                        Emit("\u001b[?69h"u8);
+                        Sequence(_console, Left + leftMargin, Left + rightMargin, "s"u8);
                         _row = _originMode ? _marginTop : 1;
                         _column = _originMode ? leftMargin : 1;
                         Moved();
                     }
                 }
-                else if (p.Length == 0)
+                else if (count == 0)
                 {
-                    Save(ref _saved);
+                    Save(_saved);
                 }
 
                 break;
@@ -1080,27 +1231,28 @@ public sealed class ViewportProxy
                 Restore(_saved);
                 break;
             case 'n':
-                if (P(0, 0) == 6)
+                if (P(p, 0, 0) == 6)
                 {
-                    Write(_replies, $"{Csi}{(_originMode ? _row - _marginTop + 1 : _row)};{_column}R");
+                    Sequence(_replies, _originMode ? _row - _marginTop + 1 : _row, _column, "R"u8);
                 }
-                else if (P(0, 0) == 5)
+                else if (P(p, 0, 0) == 5)
                 {
-                    Write(_replies, Csi + "0n");
+                    Write(_replies, "\u001b[0n"u8);
                 }
 
                 break;
             case 'c':
-                if (P(0, 0) == 0)
+                if (P(p, 0, 0) == 0)
                 {
-                    Write(_replies, Csi + "?1;2c");
+                    Write(_replies, "\u001b[?1;2c"u8);
                 }
 
                 break;
             case 't':
-                if (P(0, 0) == 18)
+                if (P(p, 0, 0) == 18)
                 {
-                    Write(_replies, $"{Csi}8;{Rows};{Columns}t");
+                    Write(_replies, "\u001b[8;"u8);
+                    Sequence(_replies, Rows, Columns, "t"u8, introducer: false);
                 }
 
                 break;
@@ -1109,6 +1261,7 @@ public sealed class ViewportProxy
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void PrivateMode(int mode, bool set)
     {
         switch (mode)
@@ -1130,11 +1283,12 @@ public sealed class ViewportProxy
                 (_marginLeft, _marginRight) = (1, Columns);
                 if (UsesHorizontalMargins)
                 {
-                    Emit($"{Csi}?69h{Csi}{Left + 1};{Left + Columns}s");
+                    Emit("\u001b[?69h"u8);
+                    Sequence(_console, Left + 1, Left + Columns, "s"u8);
                 }
                 else
                 {
-                    Emit(Csi + "?69l");
+                    Emit("\u001b[?69l"u8);
                 }
 
                 MoveCursor();
@@ -1167,6 +1321,7 @@ public sealed class ViewportProxy
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void AlternateScreenMode(int mode, bool set)
     {
         if (set == AlternateScreen)
@@ -1176,7 +1331,7 @@ public sealed class ViewportProxy
 
         if (set && mode == 1049)
         {
-            Save(ref _alternateSaved);
+            Save(_alternateSaved);
         }
 
         AlternateScreen = set;
@@ -1192,26 +1347,32 @@ public sealed class ViewportProxy
         }
     }
 
-    private void OperatingSystemCommand(string raw)
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void OperatingSystemCommand(ReadOnlySpan<byte> text)
     {
-        var text = Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(raw));
-        var separator = text.IndexOf(';', StringComparison.Ordinal);
+        if (!Utf8.IsValid(text))
+        {
+            OperatingSystemCommand(Replaced(text));
+            return;
+        }
+
+        var separator = text.IndexOf((byte)';');
         var command = separator < 0 ? text : text[..separator];
-        var argument = separator < 0 ? string.Empty : text[(separator + 1)..];
+        var argument = separator < 0 ? [] : text[(separator + 1)..];
         switch (command)
         {
-            case "0" or "2":
-                Title = argument;
+            case [(byte)'0'] or [(byte)'2']:
+                SetTitle(argument);
                 _changed = true;
                 break;
-            case "8":
-                Emit($"\u001b]{text}\u001b\\"); // hyperlinks: the real terminal's job
-                _link = text.EndsWith(';') ? null : text; // "8;params;" with no address closes it
+            case [(byte)'8']:
+                StringCommand(text); // hyperlinks: the real terminal's job
+                KeepLink(text[^1] == ';' ? [] : text); // "8;params;" with no address closes it
                 break;
-            case "52":
-                Emit($"\u001b]{text}\u001b\\"); // the clipboard: the real terminal's job
+            case [(byte)'5', (byte)'2']:
+                StringCommand(text); // the clipboard: the real terminal's job
                 break;
-            case "9" when argument == "4" || argument.StartsWith("4;", StringComparison.Ordinal):
+            case [(byte)'9'] when argument is [(byte)'4'] or [(byte)'4', (byte)';', ..]:
                 ProgressReport(argument);
                 break;
             default:
@@ -1219,12 +1380,58 @@ public sealed class ViewportProxy
         }
     }
 
-    // OSC 9;4;state;percent (ConEmu, Windows Terminal).
-    private void ProgressReport(string argument)
+    // An OSC that is not valid UTF-8, with each bad sequence replaced (U+FFFD), as a terminal shows it.
+    private static byte[] Replaced(ReadOnlySpan<byte> text) => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(text));
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void StringCommand(ReadOnlySpan<byte> text)
     {
-        var parts = argument.Split(';');
-        var state = parts.Length > 1 && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var s) && s is >= 0 and <= 4 ? (ProgressState)s : ProgressState.Hidden;
-        var percent = parts.Length > 2 && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? Math.Clamp(v, 0, 100) : 0;
+        Emit("\u001b]"u8);
+        Emit(text);
+        Emit("\u001b\\"u8);
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void KeepLink(ReadOnlySpan<byte> link)
+    {
+        if (_link.Length < link.Length)
+        {
+            _link = Grown(_link, link.Length);
+        }
+
+        link.CopyTo(_link);
+        _linkLength = link.Length;
+    }
+
+    // A program sends the same title over and over: it becomes a string only when it changes.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void SetTitle(ReadOnlySpan<byte> title)
+    {
+        if (Title is null || !title.SequenceEqual(_titleUtf8.AsSpan(0, _titleLength)))
+        {
+            KeepTitle(title);
+        }
+    }
+
+    private void KeepTitle(ReadOnlySpan<byte> title)
+    {
+        if (_titleUtf8.Length < title.Length)
+        {
+            _titleUtf8 = new byte[title.Length];
+        }
+
+        title.CopyTo(_titleUtf8);
+        _titleLength = title.Length;
+        Title = Encoding.UTF8.GetString(title);
+    }
+
+    // OSC 9;4;state;percent (ConEmu, Windows Terminal).
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void ProgressReport(ReadOnlySpan<byte> argument)
+    {
+        var parts = ParameterCount(argument);
+        var state = parts > 1 && int.TryParse(Part(argument, 1, (byte)';'), NumberStyles.None, CultureInfo.InvariantCulture, out var s) && s is >= 0 and <= 4 ? (ProgressState)s : ProgressState.Hidden;
+        var percent = parts > 2 && int.TryParse(Part(argument, 2, (byte)';'), NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? Math.Clamp(v, 0, 100) : 0;
         if (state != Progress || percent != ProgressPercent)
         {
             Progress = state;
@@ -1235,31 +1442,41 @@ public sealed class ViewportProxy
 
     // SGR is cumulative: the program's sequences since its last full reset,
     // replayed in order after the UI drew, give back exactly its rendition.
-    private void Rendition(string parameters)
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void Rendition(ReadOnlySpan<byte> parameters)
     {
-        if (parameters.Length == 0 || parameters == "0" || parameters.StartsWith("0;", StringComparison.Ordinal))
+        if (parameters.Length == 0 || parameters is [(byte)'0'] or [(byte)'0', (byte)';', ..])
         {
-            _rendition.Clear();
-            parameters = parameters.Length > 2 ? parameters[2..] : string.Empty;
-            Emit(Csi + "0m");
+            _renditionLength = 0;
+            parameters = parameters.Length > 2 ? parameters[2..] : [];
+            Emit("\u001b[0m"u8);
         }
 
         if (parameters.Length > 0)
         {
-            _rendition.Add(parameters);
-            Emit($"{Csi}{parameters}m");
+            var sequence = parameters.Length + 3; // ESC [ ... m
+            if (_rendition.Length < _renditionLength + sequence)
+            {
+                _rendition = Grown(_rendition, _renditionLength + sequence);
+            }
+
+            var kept = _rendition.AsSpan(_renditionLength, sequence);
+            "\u001b["u8.CopyTo(kept);
+            parameters.CopyTo(kept[2..]);
+            kept[^1] = (byte)'m';
+            _renditionLength += sequence;
+            Emit(kept);
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void ReplayRendition()
     {
-        Emit(Csi + "0m");
-        foreach (var parameters in _rendition)
-        {
-            Emit($"{Csi}{parameters}m");
-        }
+        Emit("\u001b[0m"u8);
+        Emit(_rendition.AsSpan(0, _renditionLength));
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EraseDisplay(int mode)
     {
         switch (mode)
@@ -1282,6 +1499,7 @@ public sealed class ViewportProxy
         MoveCursor();
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EraseLine(int mode)
     {
         switch (mode)
@@ -1302,6 +1520,7 @@ public sealed class ViewportProxy
         MoveCursor();
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EraseRows(int from, int to)
     {
         for (var row = from; row <= to; row++)
@@ -1312,34 +1531,51 @@ public sealed class ViewportProxy
 
     // ECH erases with the current background, as ED and EL would, but only
     // the cells it is told to: the pane's.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void EraseColumns(int row, int from, int to)
     {
         if (to >= from)
         {
-            Emit($"{Csi}{Top + row};{Left + from}H{Csi}{to - from + 1}X");
+            Sequence(_console, Top + row, Left + from, "H"u8);
+            Sequence(_console, to - from + 1, "X"u8);
         }
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void SetColumn(int column) =>
         _column = _originMode ? Math.Clamp(_marginLeft + column - 1, _marginLeft, _marginRight) : Math.Clamp(column, 1, Columns);
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void SetRow(int row) =>
         _row = _originMode ? Math.Clamp(_marginTop + row - 1, _marginTop, _marginBottom) : Math.Clamp(row, 1, Rows);
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Moved()
     {
         _pendingWrap = false;
         MoveCursor();
     }
 
-    private void MoveCursor() => Emit($"{Csi}{Top + _row};{Left + _column}H");
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void MoveCursor() => Sequence(_console, Top + _row, Left + _column, "H"u8);
 
-    private void Save(ref Saved? slot) =>
-        slot = new Saved(_row, _column, _pendingWrap, _originMode, _g0, [.. _rendition]);
-
-    private void Restore(Saved? saved)
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void Save(Saved slot)
     {
-        if (saved is null)
+        (slot.IsSet, slot.Row, slot.Column, slot.PendingWrap, slot.OriginMode, slot.G0) = (true, _row, _column, _pendingWrap, _originMode, _g0);
+        if (slot.Rendition.Length < _renditionLength)
+        {
+            slot.Rendition = Grown(slot.Rendition, _renditionLength);
+        }
+
+        _rendition.AsSpan(0, _renditionLength).CopyTo(slot.Rendition);
+        slot.RenditionLength = _renditionLength;
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void Restore(Saved saved)
+    {
+        if (!saved.IsSet)
         {
             _row = 1;
             _column = 1;
@@ -1348,27 +1584,36 @@ public sealed class ViewportProxy
         }
 
         (_row, _column, _pendingWrap, _originMode, _g0) = (Math.Min(saved.Row, Rows), Math.Min(saved.Column, Columns), saved.PendingWrap, saved.OriginMode, saved.G0);
-        _rendition.Clear();
-        _rendition.AddRange(saved.Rendition);
-        Emit("\u001b(" + _g0);
+        if (_rendition.Length < saved.RenditionLength)
+        {
+            _rendition = Grown(_rendition, saved.RenditionLength);
+        }
+
+        saved.Rendition.AsSpan(0, saved.RenditionLength).CopyTo(_rendition);
+        _renditionLength = saved.RenditionLength;
+        Designation(_g0);
         ReplayRendition();
         MoveCursor();
     }
 
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Reset()
     {
-        _rendition.Clear();
+        _renditionLength = 0;
         (_row, _column, _pendingWrap, _marginTop, _marginBottom, _originMode, _autoWrap, _g0) = (1, 1, false, 1, Rows, false, true, 'B');
         (_horizontalMarginMode, _marginLeft, _marginRight) = (false, 1, Columns);
         (_mouseTracking, _sgrMouse, WantsFocus, ApplicationCursorKeys, BracketedPaste, CursorShape) = (0, false, false, false, false, 0);
-        Emit($"{Csi}0m\u001b(B{Csi}{Top + 1};{Top + Rows}r");
+        Emit("\u001b[0m\u001b(B"u8);
+        Sequence(_console, Top + 1, Top + Rows, "r"u8);
         EraseRows(1, Rows);
         MoveCursor();
     }
 
-    private void Emit(string ascii) => Write(_console, ascii);
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private void Emit(ReadOnlySpan<byte> bytes) => _console.Write(bytes);
 
-    private void EmitBytes(ReadOnlySpan<byte> bytes) => _console.Write(bytes);
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void Write(IBufferWriter<byte> writer, ReadOnlySpan<byte> bytes) => writer.Write(bytes);
 
     private static void Write(IBufferWriter<byte> writer, string text)
     {
@@ -1376,22 +1621,104 @@ public sealed class ViewportProxy
         writer.Advance(Encoding.UTF8.GetBytes(text, span));
     }
 
-    private static int[] Parameters(string text)
+    // ESC [ value final.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void Sequence(IBufferWriter<byte> writer, int value, ReadOnlySpan<byte> final)
     {
-        if (text.Length == 0)
+        var span = writer.GetSpan(LongestWrite);
+        "\u001b["u8.CopyTo(span);
+        var length = 2 + Number(span[2..], value);
+        final.CopyTo(span[length..]);
+        writer.Advance(length + final.Length);
+    }
+
+    // ESC [ value final, the final a letter.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void Sequence(IBufferWriter<byte> writer, int value, char final)
+    {
+        var letter = (byte)final;
+        Sequence(writer, value, new ReadOnlySpan<byte>(in letter));
+    }
+
+    // ESC [ first ; second final, or without the ESC [ when the caller wrote it with more.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void Sequence(IBufferWriter<byte> writer, int first, int second, ReadOnlySpan<byte> final, bool introducer = true)
+    {
+        var span = writer.GetSpan(LongestWrite);
+        var length = 0;
+        if (introducer)
         {
-            return [];
+            "\u001b["u8.CopyTo(span);
+            length = 2;
         }
 
-        var parts = text.Split(';');
-        var values = new int[parts.Length];
-        for (var i = 0; i < parts.Length; i++)
+        length += Number(span[length..], first);
+        span[length++] = (byte)';';
+        length += Number(span[length..], second);
+        final.CopyTo(span[length..]);
+        writer.Advance(length + final.Length);
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static int Number(Span<byte> destination, int value)
+    {
+        Utf8Formatter.TryFormat(value, destination, out var written);
+        return written;
+    }
+
+    // How many ';'-separated parameters: none when there is no text.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static int ParameterCount(ReadOnlySpan<byte> parameters) =>
+        parameters.IsEmpty ? 0 : parameters.Count((byte)';') + 1;
+
+    // Parameter `index` (which must exist): its digits before any ':', at most 9999; anything else is 0.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static int Parameter(ReadOnlySpan<byte> parameters, int index)
+    {
+        var part = Part(parameters, index, (byte)';');
+        var colon = part.IndexOf((byte)':');
+        var digits = colon < 0 ? part : part[..colon];
+        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? Math.Min(value, 9999) : 0;
+    }
+
+    // Parameter `index`, or `fallback` when it is missing or 0.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static int P(ReadOnlySpan<byte> parameters, int index, int fallback)
+    {
+        if (index >= ParameterCount(parameters))
         {
-            var digits = parts[i].Split(':')[0];
-            values[i] = int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? Math.Min(v, 9999) : 0;
+            return fallback;
         }
 
-        return values;
+        var value = Parameter(parameters, index);
+        return value > 0 ? value : fallback;
+    }
+
+    // Field `index` of `text` split at `separator`, or nothing when there are fewer.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static ReadOnlySpan<byte> Part(ReadOnlySpan<byte> text, int index, byte separator)
+    {
+        for (var i = 0; i < index; i++)
+        {
+            var next = text.IndexOf(separator);
+            if (next < 0)
+            {
+                return [];
+            }
+
+            text = text[(next + 1)..];
+        }
+
+        var end = text.IndexOf(separator);
+        return end < 0 ? text : text[..end];
+    }
+
+    // A buffer that has to hold `needed` bytes: the only allocation drawing makes, and only until the buffers are as long as the program's sequences.
+    private static byte[] Grown(byte[] buffer, int needed)
+    {
+        var grown = new byte[Math.Max(needed, buffer.Length * 2)];
+        buffer.CopyTo(grown, 0);
+        return grown;
     }
 
     // --- input ----------------------------------------------------------
@@ -1441,7 +1768,24 @@ public sealed class ViewportProxy
         return true;
     }
 
-    private sealed record Saved(int Row, int Column, bool PendingWrap, bool OriginMode, char G0, string[] Rendition);
+    /// <summary>A cursor DECSC or 1049 saved, with the rendition it had; kept, and its buffer reused, for the life of the proxy.</summary>
+    private sealed class Saved
+    {
+        public bool IsSet;
+        public int Row;
+        public int Column;
+        public bool PendingWrap;
+        public bool OriginMode;
+        public char G0;
+        public byte[] Rendition = [];
+        public int RenditionLength;
+    }
+
+    [InlineArray(Utf8Capacity)]
+    private struct Utf8Array
+    {
+        private byte _first;
+    }
 }
 
 /// <summary>
