@@ -111,7 +111,8 @@ public sealed class RelayedProgram
 
     /// <summary>
     /// Whether a left drag over a pane showing the program selects and
-    /// copies its text, when the host can show a selection
+    /// copies its text, and the right button pastes the terminal's
+    /// clipboard into it, when the host can show a selection
     /// (<see cref="IProgramSelection"/>) and the program has not asked for
     /// mouse reports. Off unless the host turns it on: the mouse then goes to
     /// the program only, as it always did.
@@ -196,6 +197,8 @@ public sealed class RelayedProgram
         private int _rowsBack; // how far back in the history the pane is scrolled; 0 shows the program now
         private CellPosition? _selectFrom; // where the left button went down, in the program's cells, while it is held
         private bool _selectBlock;
+        private bool _rightHeld; // the right button asked for a paste and is still down
+        private bool _pasting; // the terminal was asked for its clipboard, and has not answered
         private TextSelection? _selection; // what the drag has chosen so far
         private string _selectedText = string.Empty;
 
@@ -212,6 +215,7 @@ public sealed class RelayedProgram
             view.Arranged += OnArranged;
             view.Repainted += OnRepainted;
             view.Disposed += OnViewDisposed;
+            view.ClipboardAnswered += OnClipboardAnswered;
         }
 
         private TerminalPane Pane => _controller.Pane;
@@ -302,6 +306,7 @@ public sealed class RelayedProgram
             _view.Arranged -= OnArranged;
             _view.Repainted -= OnRepainted;
             _view.Disposed -= OnViewDisposed;
+            _view.ClipboardAnswered -= OnClipboardAnswered;
         }
 
         // The terminal was detached: nothing is drawn on it any more.
@@ -360,6 +365,18 @@ public sealed class RelayedProgram
         {
             switch (mouse.Action)
             {
+                case MouseAction.Press when mouse.Button == MouseButton.Right && CanSelect && Drawable:
+                    _rightHeld = true;
+                    _pasting = true;
+                    using (var tx = _view.Terminal.BeginWrite())
+                    {
+                        tx.RequestClipboard();
+                    }
+
+                    return true;
+                case MouseAction.Release when _rightHeld:
+                    _rightHeld = false;
+                    return true;
                 case MouseAction.Press when mouse.Button == MouseButton.Left && CanSelect:
                     _selectFrom = InProgram(mouse);
                     _selectBlock = (mouse.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
@@ -397,6 +414,24 @@ public sealed class RelayedProgram
         private CellPosition InProgram(MouseInput mouse) => new(
             Math.Clamp(mouse.Row - _proxy.Top, 0, _proxy.Rows - 1),
             Math.Clamp(mouse.Column - _proxy.Left, 0, _proxy.Columns - 1));
+
+        // The clipboard this pane's right button asked for, pasted into the program.
+        private void OnClipboardAnswered(object? sender, ClipboardInput clipboard)
+        {
+            if (!_pasting)
+            {
+                return; // another pane's, or nobody's
+            }
+
+            _pasting = false;
+            Scroll(-_rowsBack);
+            var program = new ArrayBufferWriter<byte>();
+            _proxy.Paste(clipboard.Text, program);
+            if (program.WrittenCount > 0)
+            {
+                _program._relay.Write(program.WrittenSpan);
+            }
+        }
 
         // Copy on select, as Windows Terminal does; OSC 52 reaches the desktop over SSH too.
         private void Copy(string text)

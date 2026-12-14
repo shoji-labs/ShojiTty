@@ -186,6 +186,28 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task The_right_button_pastes_what_the_terminal_says_its_clipboard_holds()
+    {
+        const string clipboardRequest = "\u001b]52;c;?\u0007";
+        const string firstLine = "copied elsewhere", secondLine = "and more";
+        const string enter = "\r";
+        using var app = new HeadlessApplication();
+        var relay = new SelectingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows) { MouseSelection = true });
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+
+        input.Type(RightButton(InsidePane, InsidePane));
+        input.Type(RightButton(InsidePane, InsidePane, released: true));
+        await UntilAsync(() => output.Text.Contains(clipboardRequest, StringComparison.Ordinal));
+
+        var onTheClipboard = Convert.ToBase64String(Encoding.UTF8.GetBytes(firstLine + Environment.NewLine + secondLine));
+        input.Type($"\u001b]52;c;{onTheClipboard}\u0007");
+        await UntilAsync(() => relay.Written.Contains(firstLine + enter + secondLine, StringComparison.Ordinal));
+        Assert.DoesNotContain("\u001b[<", relay.Written, StringComparison.Ordinal); // the program heard nothing of the button
+    }
+
+    [Fact]
     public async Task Unless_the_host_turns_selection_on_the_mouse_is_the_programs_alone()
     {
         const int dragColumns = 6;
@@ -348,6 +370,12 @@ public class RelayedProgramTests
         $"\u001b[<{(dragged ? LeftDragged : LeftPressed)};{column};{row}{(released ? 'm' : 'M')}";
 
     private const int LeftPressed = 0;
+
+    /// <summary>The right button pressed at a cell (1-based), or released there.</summary>
+    private static string RightButton(int row, int column, bool released = false) =>
+        $"\u001b[<{RightPressed};{column};{row}{(released ? 'm' : 'M')}";
+
+    private const int RightPressed = 2;
 
     /// <summary>xterm adds 32 to the button of a motion report.</summary>
     private const int LeftDragged = LeftPressed + 32;

@@ -98,6 +98,9 @@ internal static class Vt
     public static void Clipboard(StringBuilder sb, string text) =>
         sb.Append(Esc).Append("]52;c;").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(text))).Append(Bel);
 
+    /// <summary>OSC 52 with <c>?</c>: asks the terminal what its clipboard holds (it may ask the user, or not answer).</summary>
+    public static void ClipboardQuery(StringBuilder sb) => sb.Append(Esc).Append("]52;c;?").Append(Bel);
+
     /// <summary>DECAWM: auto-wrap at the right margin on or off. Off, text past the last column overwrites it instead of wrapping.</summary>
     public static void AutoWrap(StringBuilder sb, bool on) =>
         sb.Append(Csi).Append("?7").Append(on ? 'h' : 'l');

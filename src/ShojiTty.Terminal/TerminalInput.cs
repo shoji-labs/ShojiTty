@@ -83,10 +83,27 @@ internal sealed class TerminalInput : ITerminalInputSink
                 _events.Writer.TryWrite(new KeyInput(KeyCode.F3, '\0', n.Length >= 2 ? VtInputParser.Modifiers(n[1]) : KeyModifiers.None));
                 break;
 
+            case OscReply osc when ClipboardText(osc) is { } text:
+                _events.Writer.TryWrite(new ClipboardInput(text));
+                break;
+
             case TerminalReply reply:
                 _batch?.Accept(reply); // answers with no query waiting are dropped
                 break;
         }
+    }
+
+    // OSC 52 ; selection ; base64: the clipboard, answering a request for it.
+    private static string? ClipboardText(OscReply osc)
+    {
+        const string clipboard = "52";
+        if (osc.Body.Split(';') is not [clipboard, _, var encoded])
+        {
+            return null;
+        }
+
+        var bytes = new byte[encoded.Length]; // base64 decodes to less than it is long
+        return Convert.TryFromBase64String(encoded, bytes, out var length) ? System.Text.Encoding.UTF8.GetString(bytes, 0, length) : null;
     }
 }
 
