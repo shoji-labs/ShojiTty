@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/shoji-labs/ShojiTty/compare/v0.8.0...v0.8.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* a relayed program's panes keep in step with the host's screen ([#40](https://github.com/shoji-labs/ShojiTty/issues/40)) ([b71e601](https://github.com/shoji-labs/ShojiTty/commit/b71e601faffa71bd4d1d5010a3aa45186b0f68ac))
+
 ## [0.8.0](https://github.com/shoji-labs/ShojiTty/compare/v0.7.0...v0.8.0) (2026-12-13)
 
 
