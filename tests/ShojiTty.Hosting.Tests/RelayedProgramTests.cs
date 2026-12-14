@@ -66,6 +66,22 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task Output_on_the_ui_thread_is_followed_before_anything_queued_behind_it()
+    {
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+
+        var answeredAtOnce = await app.Ui.InvokeAsync(() =>
+        {
+            program.Output(Encoding.ASCII.GetBytes(WhereIsTheCursor));
+            return relay.Written.Contains(CursorAnswer, StringComparison.Ordinal);
+        });
+
+        Assert.True(answeredAtOnce, "a host's copy of the screen and the panes would drift apart");
+    }
+
+    [Fact]
     public async Task A_pane_that_starts_showing_the_program_draws_the_hosts_copy_of_its_screen()
     {
         const string remembered = "remembered-screen";
