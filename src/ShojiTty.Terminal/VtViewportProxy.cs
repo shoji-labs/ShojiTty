@@ -487,6 +487,26 @@ public sealed class ViewportProxy
     }
 
     /// <summary>
+    /// Sends pasted text to the program as a terminal does: Enter between
+    /// lines, in brackets when the program asked for them (mode 2004), and
+    /// without escape characters, which could end the brackets early.
+    /// </summary>
+    public void Paste(string text, IBufferWriter<byte> program)
+    {
+        const string start = "\u001b[200~", end = "\u001b[201~";
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(program);
+        var typed = text
+            .Replace("\r\n", "\r", StringComparison.Ordinal)
+            .Replace('\n', '\r')
+            .Replace("\u001b", string.Empty, StringComparison.Ordinal);
+        if (typed.Length > 0)
+        {
+            Write(program, BracketedPaste ? start + typed + end : typed);
+        }
+    }
+
+    /// <summary>
     /// Sends a mouse event (0-based terminal coordinates) to the program, if
     /// it asked for mouse reports and the pointer is inside its viewport;
     /// returns false when dropped.

@@ -102,6 +102,9 @@ public sealed class TerminalView : IDisposable
     /// <summary>The terminal went away (its window was closed, its client left), on the input thread.</summary>
     public event EventHandler? Closed;
 
+    /// <summary>The terminal said what its clipboard holds, after a <see cref="WriteTransaction.RequestClipboard"/>.</summary>
+    public event EventHandler<ClipboardInput>? ClipboardAnswered;
+
     /// <summary>The view gave its terminal's screen back and draws no more: what drew on it stops.</summary>
     public event EventHandler? Disposed;
 
@@ -195,7 +198,20 @@ public sealed class TerminalView : IDisposable
     }
 
     /// <summary>Dispatches an input event on the UI thread, from any thread.</summary>
-    public void Dispatch(InputEvent input) => Ui.Post(() => Screen.Dispatch(input));
+    public void Dispatch(InputEvent input) => Ui.Post(() => Route(input));
+
+    // The clipboard goes to whoever asked for it; anything else to the screen's elements.
+    private void Route(InputEvent input)
+    {
+        if (input is ClipboardInput clipboard)
+        {
+            ClipboardAnswered?.Invoke(this, clipboard);
+        }
+        else
+        {
+            Screen.Dispatch(input);
+        }
+    }
 
     /// <summary>Draws a frame now (on the UI thread), rather than when the current work ends.</summary>
     public void DrawFrame()

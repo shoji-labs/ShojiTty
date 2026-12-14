@@ -91,6 +91,10 @@ public sealed record KeyInput(KeyCode Key, char Character = '\0', KeyModifiers M
 /// <param name="Modifiers">Modifiers held.</param>
 public sealed record MouseInput(MouseAction Action, MouseButton Button, int Row, int Column, KeyModifiers Modifiers = KeyModifiers.None) : InputEvent;
 
+/// <summary>What the terminal's clipboard holds, answered after it was asked for (<see cref="WriteTransaction.RequestClipboard"/>).</summary>
+/// <param name="Text">The text on the clipboard.</param>
+public sealed record ClipboardInput(string Text) : InputEvent;
+
 /// <summary>An answer from the terminal to a query, before interpretation.</summary>
 internal abstract record TerminalReply;
 

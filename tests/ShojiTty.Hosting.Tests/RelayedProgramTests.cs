@@ -160,6 +160,74 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task A_left_drag_selects_what_the_host_shows_and_copies_it_when_let_go()
+    {
+        const int dragColumns = 6;
+        const string remembered = "the-screen-now";
+        using var app = new HeadlessApplication();
+        var relay = new SelectingRelay { ScreenText = remembered };
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows) { MouseSelection = true });
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+
+        input.Type(LeftButton(InsidePane, InsidePane));
+        input.Type(LeftButton(InsidePane, InsidePane + dragColumns, dragged: true));
+        await UntilAsync(() => output.Text.Contains(SelectingRelay.Shown, StringComparison.Ordinal));
+        var selection = await app.Ui.InvokeAsync(() => relay.Selections[^1]);
+        Assert.Equal(selection.Anchor.Row, selection.Focus.Row);
+        Assert.Equal(dragColumns, selection.Focus.Column - selection.Anchor.Column);
+        Assert.False(selection.IsBlock);
+
+        var drawnBefore = Occurrences(output.Text, remembered);
+        input.Type(LeftButton(InsidePane, InsidePane + dragColumns, released: true));
+        var onTheClipboard = Convert.ToBase64String(Encoding.UTF8.GetBytes(SelectingRelay.Held));
+        await UntilAsync(() => output.Text.Contains(onTheClipboard, StringComparison.Ordinal) && Occurrences(output.Text, remembered) > drawnBefore);
+        Assert.DoesNotContain("\u001b[<", relay.Written, StringComparison.Ordinal); // the program heard nothing of it
+    }
+
+    [Fact]
+    public async Task The_right_button_pastes_what_the_terminal_says_its_clipboard_holds()
+    {
+        const string clipboardRequest = "\u001b]52;c;?\u0007";
+        const string firstLine = "copied elsewhere", secondLine = "and more";
+        const string enter = "\r";
+        using var app = new HeadlessApplication();
+        var relay = new SelectingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows) { MouseSelection = true });
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+
+        input.Type(RightButton(InsidePane, InsidePane));
+        input.Type(RightButton(InsidePane, InsidePane, released: true));
+        await UntilAsync(() => output.Text.Contains(clipboardRequest, StringComparison.Ordinal));
+
+        var onTheClipboard = Convert.ToBase64String(Encoding.UTF8.GetBytes(firstLine + Environment.NewLine + secondLine));
+        input.Type($"\u001b]52;c;{onTheClipboard}\u0007");
+        await UntilAsync(() => relay.Written.Contains(firstLine + enter + secondLine, StringComparison.Ordinal));
+        Assert.DoesNotContain("\u001b[<", relay.Written, StringComparison.Ordinal); // the program heard nothing of the button
+    }
+
+    [Fact]
+    public async Task Unless_the_host_turns_selection_on_the_mouse_is_the_programs_alone()
+    {
+        const int dragColumns = 6;
+        using var app = new HeadlessApplication();
+        var relay = new SelectingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+
+        input.Type(LeftButton(InsidePane, InsidePane));
+        input.Type(LeftButton(InsidePane, InsidePane + dragColumns, dragged: true));
+        input.Type(LeftButton(InsidePane, InsidePane + dragColumns, released: true));
+        input.Type("x"); // a key behind them: once it arrives, the mouse events have been dealt with
+        await UntilAsync(() => relay.Written.Contains('x', StringComparison.Ordinal));
+
+        Assert.Empty(await app.Ui.InvokeAsync(() => relay.Selections.ToList()));
+        Assert.DoesNotContain(SelectingRelay.Shown, output.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Output_goes_on_to_the_other_terminals_after_one_is_detached()
     {
         const string after = "after-the-detach";
@@ -277,6 +345,40 @@ public class RelayedProgramTests
             return Encoding.UTF8.GetBytes(Back + shown);
         }
     }
+
+    // A host that can show a selection of the program's screen, and says what it holds.
+    private sealed class SelectingRelay : RecordingRelay, IProgramSelection
+    {
+        /// <summary>What every selection is said to hold.</summary>
+        public const string Held = "the-selected-text";
+
+        /// <summary>What the screen says while a selection is shown.</summary>
+        public const string Shown = "screen-with-selection";
+
+        public List<TextSelection> Selections { get; } = [];
+
+        public ReadOnlyMemory<byte> ScreenSelected(int rowsBack, TextSelection selection, out string text)
+        {
+            Selections.Add(selection);
+            text = Held;
+            return Encoding.UTF8.GetBytes(Shown);
+        }
+    }
+
+    /// <summary>The left button, as the terminal reports it (SGR): pressed or dragged at a cell (1-based), or released there.</summary>
+    private static string LeftButton(int row, int column, bool dragged = false, bool released = false) =>
+        $"\u001b[<{(dragged ? LeftDragged : LeftPressed)};{column};{row}{(released ? 'm' : 'M')}";
+
+    private const int LeftPressed = 0;
+
+    /// <summary>The right button pressed at a cell (1-based), or released there.</summary>
+    private static string RightButton(int row, int column, bool released = false) =>
+        $"\u001b[<{RightPressed};{column};{row}{(released ? 'm' : 'M')}";
+
+    private const int RightPressed = 2;
+
+    /// <summary>xterm adds 32 to the button of a motion report.</summary>
+    private const int LeftDragged = LeftPressed + 32;
 
     /// <summary>One notch of the wheel inside the pane, as the terminal reports it (SGR, xterm's 1006).</summary>
     private static string Wheel(bool up) => $"\u001b[<{(up ? WheelUpButton : WheelDownButton)};{InsidePane};{InsidePane}M";

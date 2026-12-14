@@ -139,6 +139,13 @@ public sealed class WriteTransaction : IDisposable
         Vt.Clipboard(_buffer, text);
     }
 
+    /// <summary>Asks the terminal what its clipboard holds (OSC 52); a terminal that answers sends a <see cref="ClipboardInput"/>.</summary>
+    public void RequestClipboard()
+    {
+        ThrowIfEnded();
+        Vt.ClipboardQuery(_buffer);
+    }
+
     /// <summary>
     /// Remembers the cursor position; disposing the scope moves the cursor
     /// back there. Use it to draw elsewhere (a status line, a clock) and
