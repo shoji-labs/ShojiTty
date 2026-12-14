@@ -19,7 +19,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Markdig" Version="1.5.1" />
+    <PackageReference Include="Markdig" />
   </ItemGroup>
 
   <ItemGroup>
