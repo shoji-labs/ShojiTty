@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/shoji-labs/ShojiTty/compare/v0.9.0...v0.10.0) (2026-12-14)
+
+
+### Features
+
+* opt-in mouse selection, copy and right-click paste in a relayed program's pane ([#45](https://github.com/shoji-labs/ShojiTty/issues/45)) ([b42de7f](https://github.com/shoji-labs/ShojiTty/commit/b42de7f42b94cdd89eb7b6d20e4f95b594537a31))
+
 ## [0.9.0](https://github.com/shoji-labs/ShojiTty/compare/v0.8.1...v0.9.0) (2026-12-14)
 
 
