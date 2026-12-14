@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/shoji-labs/ShojiTty/compare/v0.8.1...v0.9.0) (2026-12-14)
+
+
+### Features
+
+* a split container's borders take a template and report a drag ([#42](https://github.com/shoji-labs/ShojiTty/issues/42)) ([1b709a5](https://github.com/shoji-labs/ShojiTty/commit/1b709a5e30d7b0aea0f6f634e6afa05192f2c84e))
+
 ## [0.8.1](https://github.com/shoji-labs/ShojiTty/compare/v0.8.0...v0.8.1) (2026-12-14)
 
 
