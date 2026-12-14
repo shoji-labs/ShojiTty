@@ -83,7 +83,7 @@ public sealed record TerminalStatus
     public CellPosition? Cursor { get; init; }
 }
 
-/// <summary>One difference between PwrZTree's model and the terminal's actual state.</summary>
+/// <summary>One difference between VTree's model and the terminal's actual state.</summary>
 /// <param name="What">The setting.</param>
 /// <param name="Expected">What the model says.</param>
 /// <param name="Actual">What the terminal reported.</param>

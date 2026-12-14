@@ -7,11 +7,11 @@ namespace ShojiTty.Hosting;
 /// A full-screen console application: the terminal, the UI thread, a
 /// <see cref="Controls.Screen"/> to put elements on, and the loop that keeps
 /// them on the terminal (user, 2026-10-28: "a re-usable Application class",
-/// for PwrZTree and for programs of their own, a task manager first).
+/// for VTree and for programs of their own, a task manager first).
 /// </summary>
 /// <remarks>
 /// <para>
-/// Three threads, as in PwrZTree: the input thread reads and parses, and
+/// Three threads, as in VTree: the input thread reads and parses, and
 /// posts each event to the UI thread (<see cref="InputHandler"/> decides
 /// first, for what cannot wait for it); the UI thread, the one that made the
 /// application and calls <see cref="Run"/>, dispatches, lays out and draws;

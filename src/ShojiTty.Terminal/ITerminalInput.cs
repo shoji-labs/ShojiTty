@@ -107,8 +107,8 @@ public sealed class ConsoleTerminalInput : ITerminalInput
             _originalMode ??= NativeMethods.EnableVirtualTerminalInputMode();
             if (_controlCWasInput is null && !Console.IsInputRedirected)
             {
-                // Ctrl-C is a key while PwrZTree reads: otherwise the console
-                // makes it a signal, and pwsh stops the pipeline PwrZTree runs
+                // Ctrl-C is a key while VTree reads: otherwise the console
+                // makes it a signal, and pwsh stops the pipeline VTree runs
                 // in instead of the command the user meant (a command in an
                 // eXecute console runs on another thread, in another runspace).
                 _controlCWasInput = Console.TreatControlCAsInput;

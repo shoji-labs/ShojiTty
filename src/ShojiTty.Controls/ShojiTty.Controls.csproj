@@ -4,7 +4,7 @@
     ShojiTty's controls: elements (the View in MVC), input dispatch (hit
     testing, logical focus), commands, themes, windows and generic controls.
     No PowerShell dependency: reusable, and testable by drawing into a
-    Surface. See PwrZTree's CLAUDE.md, "ShojiTty", "Model-View-Controller" and "Input
+    Surface. See VTree's CLAUDE.md, "ShojiTty", "Model-View-Controller" and "Input
     dispatch".
   -->
   <PropertyGroup>

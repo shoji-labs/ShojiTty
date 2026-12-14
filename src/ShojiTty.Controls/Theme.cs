@@ -8,7 +8,7 @@ namespace ShojiTty.Controls;
 /// An element draws with its <see cref="Element.Theme"/>, its own or its
 /// parent's; a style an element was given explicitly wins over the theme.
 /// The roles follow ZTW's colour settings (frames, directory, file window,
-/// bar, tags, history and menus, viewer hits) plus what PwrZTree adds
+/// bar, tags, history and menus, viewer hits) plus what VTree adds
 /// (windows, the taskbar, job states). Themes are data: the module reads
 /// them from <c>Theme.psd1</c>; <see cref="Ansi"/> is the built-in one, the
 /// widgets' own colours, which also fills any role a theme leaves out.

@@ -6,7 +6,7 @@ namespace ShojiTty.Controls;
 /// A one-line prompt drawn inside another view (the viewer's "Search for:"):
 /// its text, the cursor, plain editing keys, and Up/Down through
 /// <see cref="History"/>, which the host supplies and records what is
-/// accepted in (PowerShell's history, or one of PwrZTree's own lists).
+/// accepted in (PowerShell's history, or one of VTree's own lists).
 /// Enter and Esc are the owner's.
 /// </summary>
 public sealed class LineEditor(string label, string text = "")

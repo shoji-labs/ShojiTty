@@ -5,7 +5,7 @@
     TextMateSharp, MIT) behind ShojiTty.Controls' ILineColorizer, so the
     framework itself carries no grammar engine. TextMateSharp's regex engine
     (Oniguruma, through Onigwrap) is native, one library per platform under
-    runtimes/. See PwrZTree's CLAUDE.md, "Syntax colours".
+    runtimes/. See VTree's CLAUDE.md, "Syntax colours".
   -->
   <PropertyGroup>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>

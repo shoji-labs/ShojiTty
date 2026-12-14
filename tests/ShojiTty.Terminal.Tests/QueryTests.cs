@@ -215,7 +215,7 @@ public class QueryTests
         var (terminal, device) = Create();
         using (terminal.LendInput())
         {
-            device.Input.Push("x"); // the command's keystroke: PwrZTree must not take it
+            device.Input.Push("x"); // the command's keystroke: VTree must not take it
             Assert.False(terminal.TryReadInput(out _));
             await Assert.ThrowsAsync<InvalidOperationException>(() => terminal.QueryStatusAsync());
             Assert.Throws<InvalidOperationException>(() => terminal.LendInput());
