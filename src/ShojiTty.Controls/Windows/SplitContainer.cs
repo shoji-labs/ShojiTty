@@ -12,6 +12,61 @@ public enum SplitOrientation
     Rows,
 }
 
+/// <summary>A border between two children of a <see cref="SplitContainer"/>, as its template draws it.</summary>
+/// <param name="Orientation">The container's: <see cref="SplitOrientation.Columns"/> gives a vertical line.</param>
+/// <param name="Position">The line's column (or row) in the container.</param>
+/// <param name="Before">The child before the line.</param>
+/// <param name="After">The child after it.</param>
+/// <param name="IsDragged">Whether the mouse is dragging it now.</param>
+public readonly record struct SplitBorder(SplitOrientation Orientation, int Position, Element Before, Element After, bool IsDragged);
+
+/// <summary>
+/// How the borders of a <see cref="SplitContainer"/> look. The container
+/// places and drags them; a host with a look of its own (tmux's green line
+/// beside the active pane) derives from this and sets
+/// <see cref="SplitContainer.BorderTemplate"/>.
+/// </summary>
+public class SplitBorderTemplate
+{
+    /// <summary>The look when none is set: a rule in the container's border style, or its drag style while dragged.</summary>
+    public static SplitBorderTemplate Default { get; } = new();
+
+    /// <summary>
+    /// Draws <paramref name="border"/> on the container's
+    /// <paramref name="canvas"/>. Lines drawn as rules join the lines of
+    /// other elements in junctions.
+    /// </summary>
+    public virtual void Render(Canvas canvas, SplitContainer container, SplitBorder border)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        var style = border.IsDragged ? container.DragStyle : container.BorderStyle;
+        if (border.Orientation == SplitOrientation.Columns)
+        {
+            canvas.VerticalRule(0, border.Position, canvas.Height, style);
+        }
+        else
+        {
+            canvas.HorizontalRule(border.Position, 0, canvas.Width, style);
+        }
+    }
+}
+
+/// <summary>The mouse moved a border of a <see cref="SplitContainer"/>: the two children beside it have new sizes.</summary>
+public sealed class SplitBorderMovedEventArgs(Element before, int beforeSize, Element after, int afterSize) : EventArgs
+{
+    /// <summary>The child before the border.</summary>
+    public Element Before { get; } = before;
+
+    /// <summary>Its new size (rows or columns).</summary>
+    public int BeforeSize { get; } = beforeSize;
+
+    /// <summary>The child after the border.</summary>
+    public Element After { get; } = after;
+
+    /// <summary>Its new size (rows or columns).</summary>
+    public int AfterSize { get; } = afterSize;
+}
+
 /// <summary>
 /// Tiles its children (windows, or other split containers) side by side or
 /// one above the other, with a one-cell border between neighbours that the
@@ -52,6 +107,15 @@ public sealed class SplitContainer : Element
     public Style DragStyle { get => _dragStyle ?? Theme.Drag; set => _dragStyle = value; }
 
     private Style? _dragStyle;
+
+    /// <summary>How the borders look.</summary>
+    public SplitBorderTemplate BorderTemplate { get; set; } = SplitBorderTemplate.Default;
+
+    /// <summary>
+    /// The mouse moved a border. A host that keeps the sizes elsewhere (a
+    /// server's layout) learns them here.
+    /// </summary>
+    public event EventHandler<SplitBorderMovedEventArgs>? BorderMoved;
 
     private readonly Dictionary<Element, string> _labels = [];
 
@@ -134,23 +198,16 @@ public sealed class SplitContainer : Element
                 continue; // the window draws its title bar there
             }
 
-            var style = i == _dragging ? DragStyle : BorderStyle;
+            var dragged = i == _dragging;
             var position = _borders[i].Position;
-            if (Orientation == SplitOrientation.Columns)
+            BorderTemplate.Render(canvas, this, new SplitBorder(Orientation, position, _borders[i].Before, _borders[i].After, dragged));
+            if (Orientation == SplitOrientation.Rows && _labels.TryGetValue(_borders[i].After, out var label))
             {
-                canvas.VerticalRule(0, position, canvas.Height, style);
-            }
-            else
-            {
-                canvas.HorizontalRule(position, 0, canvas.Width, style);
-                if (_labels.TryGetValue(_borders[i].After, out var label))
+                var text = "┤" + label + "├";
+                var at = canvas.Width - LabelMargin - TextCells.Width(text);
+                if (at > 0)
                 {
-                    var text = "┤" + label + "├";
-                    var at = canvas.Width - LabelMargin - TextCells.Width(text);
-                    if (at > 0)
-                    {
-                        canvas.Write(position, at, text, style);
-                    }
+                    canvas.Write(position, at, text, dragged ? DragStyle : BorderStyle);
                 }
             }
         }
@@ -273,5 +330,6 @@ public sealed class SplitContainer : Element
         // every window is sized, the layout scales them to the space).
         _sizes[before] = beforeSize + delta;
         _sizes[after] = afterSize - delta;
+        BorderMoved?.Invoke(this, new SplitBorderMovedEventArgs(before, beforeSize + delta, after, afterSize - delta));
     }
 }
