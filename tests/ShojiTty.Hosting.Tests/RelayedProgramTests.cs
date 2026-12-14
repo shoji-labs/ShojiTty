@@ -160,7 +160,7 @@ public class RelayedProgramTests
     }
 
     [Fact]
-    public async Task A_left_drag_selects_what_the_host_shows_and_the_right_button_copies_it()
+    public async Task A_left_drag_selects_what_the_host_shows_and_copies_it_when_let_go()
     {
         const int dragColumns = 6;
         const string remembered = "the-screen-now";
@@ -180,8 +180,6 @@ public class RelayedProgramTests
 
         var drawnBefore = Occurrences(output.Text, remembered);
         input.Type(LeftButton(InsidePane, InsidePane + dragColumns, released: true));
-        input.Type(RightButton(InsidePane, InsidePane));
-        input.Type(RightButton(InsidePane, InsidePane, released: true));
         var onTheClipboard = Convert.ToBase64String(Encoding.UTF8.GetBytes(SelectingRelay.Held));
         await UntilAsync(() => output.Text.Contains(onTheClipboard, StringComparison.Ordinal) && Occurrences(output.Text, remembered) > drawnBefore);
         Assert.DoesNotContain("\u001b[<", relay.Written, StringComparison.Ordinal); // the program heard nothing of it
@@ -350,12 +348,6 @@ public class RelayedProgramTests
         $"\u001b[<{(dragged ? LeftDragged : LeftPressed)};{column};{row}{(released ? 'm' : 'M')}";
 
     private const int LeftPressed = 0;
-
-    /// <summary>The right button pressed at a cell (1-based), or released there.</summary>
-    private static string RightButton(int row, int column, bool released = false) =>
-        $"\u001b[<{RightPressed};{column};{row}{(released ? 'm' : 'M')}";
-
-    private const int RightPressed = 2;
 
     /// <summary>xterm adds 32 to the button of a motion report.</summary>
     private const int LeftDragged = LeftPressed + 32;

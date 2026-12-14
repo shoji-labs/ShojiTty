@@ -110,8 +110,8 @@ public sealed class RelayedProgram
     public int WheelRows { get; set; } = 3;
 
     /// <summary>
-    /// Whether a left drag over a pane showing the program selects its
-    /// text, and the right button copies it, when the host can show a selection
+    /// Whether a left drag over a pane showing the program selects and
+    /// copies its text, when the host can show a selection
     /// (<see cref="IProgramSelection"/>) and the program has not asked for
     /// mouse reports. Off unless the host turns it on: the mouse then goes to
     /// the program only, as it always did.
@@ -198,7 +198,6 @@ public sealed class RelayedProgram
         private bool _selectBlock;
         private TextSelection? _selection; // what the drag has chosen so far
         private string _selectedText = string.Empty;
-        private bool _copied; // the right button copied the selection and is still held
 
         public Showing(RelayedProgram program, TerminalView view, TerminalPaneController controller)
         {
@@ -329,12 +328,10 @@ public sealed class RelayedProgram
             switch (e.Input)
             {
                 case KeyInput key:
-                    Unselect();
                     Scroll(-_rowsBack); // typing returns to the program as it is now, as in a terminal
                     _proxy.Key(key, program);
                     break;
                 case MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown } wheel:
-                    Unselect();
                     if (_rowsBack > 0 || !_proxy.Wheel(wheel, program))
                     {
                         Scroll(wheel.Action == MouseAction.WheelUp ? _program.WheelRows : -_program.WheelRows);
@@ -357,23 +354,13 @@ public sealed class RelayedProgram
         }
 
         // A left drag the program did not ask to hear of chooses text, as in
-        // a terminal: lines, or with Ctrl or Alt a rectangle. It stays shown
-        // until the right button copies it, or a key, the wheel or another
-        // press lets it go. True when the event was the selection's.
+        // a terminal: lines, or with Ctrl or Alt a rectangle, copied when the
+        // button is let go. True when the event was the selection's.
         private bool Select(MouseInput mouse)
         {
             switch (mouse.Action)
             {
-                case MouseAction.Press when mouse.Button == MouseButton.Right && _selection is not null:
-                    Copy(_selectedText);
-                    Unselect();
-                    _copied = true;
-                    return true;
-                case MouseAction.Release when _copied:
-                    _copied = false; // the right button that copied, let go
-                    return true;
                 case MouseAction.Press when mouse.Button == MouseButton.Left && CanSelect:
-                    Unselect();
                     _selectFrom = InProgram(mouse);
                     _selectBlock = (mouse.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
                     return true;
@@ -387,20 +374,19 @@ public sealed class RelayedProgram
 
                     return true;
                 case MouseAction.Release when _selectFrom is not null:
+                    var chosen = _selection is not null;
                     _selectFrom = null;
+                    _selection = null;
+                    if (chosen)
+                    {
+                        Copy(_selectedText);
+                        _rowsBack = 0; // and back to the program as it is now
+                        Redraw();
+                    }
+
                     return true;
                 default:
                     return false;
-            }
-        }
-
-        // The selection let go: the pane as it was without it.
-        private void Unselect()
-        {
-            if (_selection is not null)
-            {
-                _selection = null;
-                Redraw();
             }
         }
 
@@ -412,7 +398,7 @@ public sealed class RelayedProgram
             Math.Clamp(mouse.Row - _proxy.Top, 0, _proxy.Rows - 1),
             Math.Clamp(mouse.Column - _proxy.Left, 0, _proxy.Columns - 1));
 
-        // The right button copies, as in Windows Terminal; OSC 52 reaches the desktop over SSH too.
+        // Copy on select, as Windows Terminal does; OSC 52 reaches the desktop over SSH too.
         private void Copy(string text)
         {
             if (text.Length > 0 && Drawable)
