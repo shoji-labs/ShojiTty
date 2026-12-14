@@ -26,6 +26,23 @@ public interface IProgramRelay
 }
 
 /// <summary>
+/// A <see cref="IProgramRelay"/> whose host also keeps what scrolled off the
+/// top of the program's screen: the mouse wheel over a pane showing the
+/// program then scrolls back through it.
+/// </summary>
+public interface IProgramHistory
+{
+    /// <summary>
+    /// The program's screen <paramref name="rowsBack"/> rows back in its
+    /// history, as the escape sequences that draw it from a blank one (with
+    /// whatever marks the position, if the host shows one). The host goes no
+    /// further back than it has: <paramref name="shown"/> is how far it went.
+    /// On the UI thread.
+    /// </summary>
+    ReadOnlyMemory<byte> ScreenBack(int rowsBack, out int shown);
+}
+
+/// <summary>
 /// A program whose console is held elsewhere (by a server, beyond a pipe),
 /// shown in a <see cref="TerminalPane"/> on any number of
 /// <see cref="TerminalView"/>s, or on none. Its output is followed whether
@@ -67,6 +84,12 @@ public sealed class RelayedProgram
 
     /// <summary>Its rows.</summary>
     public int Rows => _follower.Rows;
+
+    /// <summary>
+    /// Rows one notch of the mouse wheel scrolls back through the history,
+    /// when the host keeps one (<see cref="IProgramHistory"/>).
+    /// </summary>
+    public int WheelRows { get; set; } = 3;
 
     /// <summary>The title or progress changed, on the UI thread.</summary>
     public event EventHandler? Changed;
@@ -143,6 +166,7 @@ public sealed class RelayedProgram
         private readonly TerminalPaneController _controller;
         private readonly ViewportProxy _proxy;
         private bool _closed;
+        private int _rowsBack; // how far back in the history the pane is scrolled; 0 shows the program now
 
         public Showing(RelayedProgram program, TerminalView view, TerminalPaneController controller)
         {
@@ -168,6 +192,11 @@ public sealed class RelayedProgram
 
         public void Draw(byte[] chunk)
         {
+            if (_rowsBack > 0)
+            {
+                return; // scrolled back: the pane keeps showing the history, and is drawn anew when it returns
+            }
+
             if (!Drawable)
             {
                 _proxy.Output(chunk, new ArrayBufferWriter<byte>(), new ArrayBufferWriter<byte>()); // followed, not shown
@@ -178,14 +207,15 @@ public sealed class RelayedProgram
             tx.WritePane(_proxy, chunk, new ArrayBufferWriter<byte>(), Pane.IsFocused);
         }
 
-        // The pane cleared and drawn from the host's copy of the screen, from a fresh state.
+        // The pane cleared and drawn from the host's copy of the screen (as it
+        // was, when scrolled back), from a fresh state.
         public void Redraw()
         {
             var area = Pane.ScreenInterior;
             _proxy.Move(Math.Max(0, area.Row), Math.Max(0, area.Column), Math.Max(1, area.Height), Math.Max(1, area.Width));
             _proxy.HorizontalMargins = area.Column > 0 || area.Width < _view.Size.Width;
             _proxy.ResetState();
-            var screen = _program._relay.Screen();
+            var screen = HostScreen();
             if (!Drawable)
             {
                 _proxy.Output(screen.Span, new ArrayBufferWriter<byte>(), new ArrayBufferWriter<byte>());
@@ -195,6 +225,30 @@ public sealed class RelayedProgram
             using var tx = _view.Terminal.BeginWrite();
             tx.ClearPane(_proxy, Pane.IsFocused);
             tx.WritePane(_proxy, screen.Span, new ArrayBufferWriter<byte>(), Pane.IsFocused);
+        }
+
+        private ReadOnlyMemory<byte> HostScreen()
+        {
+            if (_rowsBack > 0 && _program._relay is IProgramHistory history)
+            {
+                var screen = history.ScreenBack(_rowsBack, out var shown);
+                _rowsBack = Math.Max(0, shown);
+                return screen;
+            }
+
+            _rowsBack = 0;
+            return _program._relay.Screen();
+        }
+
+        // The wheel the program did not take scrolls through the host's history.
+        private void Scroll(int rows)
+        {
+            var wanted = Math.Max(0, _rowsBack + rows);
+            if (_program._relay is IProgramHistory && wanted != _rowsBack)
+            {
+                _rowsBack = wanted;
+                Redraw();
+            }
         }
 
         public void Dispose()
@@ -238,10 +292,15 @@ public sealed class RelayedProgram
             switch (e.Input)
             {
                 case KeyInput key:
+                    Scroll(-_rowsBack); // typing returns to the program as it is now, as in a terminal
                     _proxy.Key(key, program);
                     break;
                 case MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown } wheel:
-                    _proxy.Wheel(wheel, program);
+                    if (_rowsBack > 0 || !_proxy.Wheel(wheel, program))
+                    {
+                        Scroll(wheel.Action == MouseAction.WheelUp ? _program.WheelRows : -_program.WheelRows);
+                    }
+
                     break;
                 case MouseInput mouse:
                     _proxy.Mouse(mouse, program);

@@ -111,6 +111,55 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task The_wheel_scrolls_back_through_the_history_the_host_keeps_no_further_than_it_goes()
+    {
+        const int historyRows = 4;   // less than two notches of the wheel
+        using var app = new HeadlessApplication();
+        var relay = new RememberingRelay { HistoryRows = historyRows };
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        var notch = program.WheelRows;
+        Assert.InRange(historyRows, notch + 1, (2 * notch) - 1);
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+
+        input.Type(Wheel(up: true));
+        await UntilAsync(() => output.Text.Contains(RememberingRelay.Back + notch, StringComparison.Ordinal));
+
+        input.Type(Wheel(up: true));
+        await UntilAsync(() => output.Text.Contains(RememberingRelay.Back + historyRows, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Scrolled_back_the_pane_keeps_the_history_until_a_key_or_the_wheel_returns_to_the_program()
+    {
+        const string remembered = "the-screen-now", meanwhile = "written-while-scrolled";
+        const char typed = 'x';
+        const int historyRows = 100;
+        using var app = new HeadlessApplication();
+        var relay = new RememberingRelay { HistoryRows = historyRows, ScreenText = remembered };
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+        input.Type(Wheel(up: true));
+        await UntilAsync(() => output.Text.Contains(RememberingRelay.Back, StringComparison.Ordinal));
+
+        program.Output(Encoding.UTF8.GetBytes(meanwhile));
+        await app.Ui.InvokeAsync(() => { }); // whatever was queued behind it
+        Assert.DoesNotContain(meanwhile, output.Text, StringComparison.Ordinal);
+
+        var drawnBefore = Occurrences(output.Text, remembered);
+        input.Type(Wheel(up: false));   // back down to the bottom
+        await UntilAsync(() => Occurrences(output.Text, remembered) > drawnBefore);
+
+        input.Type(Wheel(up: true));
+        var scrolledAgain = Occurrences(output.Text, RememberingRelay.Back) + 1;
+        await UntilAsync(() => Occurrences(output.Text, RememberingRelay.Back) >= scrolledAgain);
+        drawnBefore = Occurrences(output.Text, remembered);
+        input.Type(typed.ToString());
+        await UntilAsync(() => Occurrences(output.Text, remembered) > drawnBefore && relay.Written.Contains(typed, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Output_goes_on_to_the_other_terminals_after_one_is_detached()
     {
         const string after = "after-the-detach";
@@ -182,7 +231,7 @@ public class RelayedProgramTests
     }
 
     // The host: what the program was sent, the sizes it was given, and its screen.
-    private sealed class RecordingRelay : IProgramRelay
+    private class RecordingRelay : IProgramRelay
     {
         private readonly StringBuilder _written = new();
 
@@ -213,4 +262,27 @@ public class RelayedProgramTests
 
         public ReadOnlyMemory<byte> Screen() => Encoding.UTF8.GetBytes(ScreenText);
     }
+
+    // A host that also keeps the rows that scrolled off the program's screen.
+    private sealed class RememberingRelay : RecordingRelay, IProgramHistory
+    {
+        /// <summary>What the screen says when it is shown some rows back, followed by how many.</summary>
+        public const string Back = "rows-back-";
+
+        public int HistoryRows { get; init; }
+
+        public ReadOnlyMemory<byte> ScreenBack(int rowsBack, out int shown)
+        {
+            shown = Math.Min(rowsBack, HistoryRows);
+            return Encoding.UTF8.GetBytes(Back + shown);
+        }
+    }
+
+    /// <summary>One notch of the wheel inside the pane, as the terminal reports it (SGR, xterm's 1006).</summary>
+    private static string Wheel(bool up) => $"\u001b[<{(up ? WheelUpButton : WheelDownButton)};{InsidePane};{InsidePane}M";
+
+    private const int WheelUpButton = 64, WheelDownButton = 65;
+
+    /// <summary>A row and a column (1-based) past the pane's frame.</summary>
+    private const int InsidePane = 5;
 }
