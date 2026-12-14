@@ -64,7 +64,7 @@ public class SyntaxCatalogTests
     {
         const string line = "<Project Sdk=\"Microsoft.NET.Sdk\">";
         const string tag = "Project", attribute = "Sdk", value = "Microsoft.NET.Sdk";
-        var colorizer = For("PwrZTree.csproj");
+        var colorizer = For("VTree.csproj");
 
         var runs = Runs(line, colorizer.Colorize(line, null));
 

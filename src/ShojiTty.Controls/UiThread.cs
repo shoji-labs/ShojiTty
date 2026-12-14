@@ -175,7 +175,7 @@ public sealed class UiThread
     }
 
     /// <summary>Starts a new dedicated UI thread and returns once it is pumping.</summary>
-    public static UiThread Start(string name = "PwrZTree UI")
+    public static UiThread Start(string name = "VTree UI")
     {
         UiThread? created = null;
         using var ready = new ManualResetEventSlim();

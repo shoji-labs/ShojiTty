@@ -1,11 +1,11 @@
 # ShojiTty
 
 Libraries for console applications on .NET 8 and later, on Windows, Linux and
-macOS. None of them depends on PowerShell. PwrZTree is built on them.
+macOS. None of them depends on PowerShell. VTree is built on them.
 
 ## What you can build
 
-PwrZTree, a file manager for the terminal, is built entirely on these
+VTree, a file manager for the terminal, is built entirely on these
 libraries: overlapping windows, menus, the mouse, themes, and a live console
 inside a window.
 

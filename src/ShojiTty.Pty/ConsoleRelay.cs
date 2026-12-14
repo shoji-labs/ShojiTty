@@ -75,7 +75,7 @@ public static class ConsoleRelay
 
                 Send(RelayMessage.Input, buffer.AsSpan(0, read));
             }
-        }) { IsBackground = true, Name = "PwrZTree relay input" };
+        }) { IsBackground = true, Name = "VTree relay input" };
         var sizes = new Thread(() =>
         {
             Span<byte> size = stackalloc byte[4];
@@ -93,7 +93,7 @@ public static class ConsoleRelay
 
                 done.Token.WaitHandle.WaitOne(SizePoll);
             }
-        }) { IsBackground = true, Name = "PwrZTree relay size" };
+        }) { IsBackground = true, Name = "VTree relay size" };
         reader.Start();
         sizes.Start();
 

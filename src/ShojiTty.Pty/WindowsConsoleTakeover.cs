@@ -46,7 +46,7 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
         _back = back;
         _relay = relay;
         _typedReader = new AnonymousPipeClientStream(PipeDirection.In, _typed.ClientSafePipeHandle);
-        new Thread(ReadBack) { IsBackground = true, Name = "PwrZTree takeover input" }.Start();
+        new Thread(ReadBack) { IsBackground = true, Name = "VTree takeover input" }.Start();
     }
 
     public override Stream Terminal => _frames;
@@ -152,7 +152,7 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
     // tries, a moment apart. The handles opened for a hosted console are
     // closed with it, never at a switch: a read still waiting on one
     // (PSReadLine on a console left with its prompt open) makes CloseHandle
-    // wait for it, for ever (measured: leaving PwrZTree hung there).
+    // wait for it, for ever (measured: leaving VTree hung there).
     private static void Move(uint processId, WindowsHostedConsole? console)
     {
         const int tries = 100;
@@ -263,7 +263,7 @@ internal sealed class WindowsHostedConsole : HostedConsole
     public static WindowsHostedConsole Create(int columns, int rows)
     {
         var waitfor = Path.Combine(Environment.SystemDirectory, "waitfor.exe");
-        var anchor = new PtyStartInfo(waitfor, ["PwrZTree" + Guid.NewGuid().ToString("N")])
+        var anchor = new PtyStartInfo(waitfor, ["VTree" + Guid.NewGuid().ToString("N")])
         {
             Columns = columns,
             Rows = rows,
@@ -284,13 +284,13 @@ internal sealed class WindowsHostedConsole : HostedConsole
 
         // Closed on a thread of their own: a read still waiting on one (a
         // PSReadLine left reading here) keeps CloseHandle waiting even after
-        // the console closed (measured: leaving PwrZTree hung here), and only
+        // the console closed (measured: leaving VTree hung here), and only
         // that thread may wait.
         var opened = Opened.ToArray();
         Opened.Clear();
         if (opened.Length > 0)
         {
-            new Thread(() => Array.ForEach(opened, h => CloseHandle(h))) { IsBackground = true, Name = "PwrZTree console handles" }.Start();
+            new Thread(() => Array.ForEach(opened, h => CloseHandle(h))) { IsBackground = true, Name = "VTree console handles" }.Start();
         }
     }
 }

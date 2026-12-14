@@ -21,7 +21,7 @@ $report = [Collections.Generic.List[string]]::new()
 function Note([string]$text) { $report.Add(("{0:HH:mm:ss.fff} {1}" -f (Get-Date), $text)); Set-Content -LiteralPath $Log -Value $report }
 trap { Note "ERROR: $_ at $($_.InvocationInfo.ScriptLineNumber)"; break }
 
-$shadow = Join-Path ([IO.Path]::GetTempPath()) ('PwrZTree.Takeover-' + [guid]::NewGuid().ToString('N'))
+$shadow = Join-Path ([IO.Path]::GetTempPath()) ('VTree.Takeover-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
 $dll = Join-Path $shadow 'ShojiTty.Pty.dll'

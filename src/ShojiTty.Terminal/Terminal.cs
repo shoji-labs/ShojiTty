@@ -105,7 +105,7 @@ public sealed partial class Terminal : IDisposable
     }
 
     /// <summary>
-    /// Lends the keyboard to a command until disposed: PwrZTree stops reading
+    /// Lends the keyboard to a command until disposed: VTree stops reading
     /// input, so the command (or PSReadLine) gets every keystroke. Queries
     /// cannot run while input is lent. Throws if it is already lent.
     /// </summary>

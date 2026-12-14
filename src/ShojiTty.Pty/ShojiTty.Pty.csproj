@@ -4,8 +4,8 @@
     A portable pseudo console for .NET: run a program as if in a terminal, and
     read and write its VT stream. ConPTY on Windows, posix_openpt +
     posix_spawn on Linux and macOS. Pure C#: no native binaries shipped, only
-    calls into what the OS already has. Independent of PwrZTree and
-    PowerShell, and shipped as its own NuGet package. See PwrZTree's CLAUDE.md,
+    calls into what the OS already has. Independent of VTree and
+    PowerShell, and shipped as its own NuGet package. See VTree's CLAUDE.md,
     "ShojiTty.Pty".
   -->
   <PropertyGroup>

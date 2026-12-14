@@ -11,7 +11,7 @@ public readonly record struct TerminalSize(int Width, int Height);
 public readonly record struct CellPosition(int Row, int Column);
 
 /// <summary>
-/// PwrZTree's model of what the terminal has received. A transaction works on
+/// VTree's model of what the terminal has received. A transaction works on
 /// a copy; the terminal's model is replaced by that copy only when the
 /// frame is sent, so it always matches what was actually sent.
 /// </summary>

@@ -6,7 +6,7 @@ namespace ShojiTty.Terminal.Tests;
 /// <summary>
 /// A pretend terminal: records what is written and answers queries from its
 /// own state, which a test can change to simulate a command messing with the
-/// terminal behind PwrZTree's back.
+/// terminal behind VTree's back.
 /// </summary>
 internal sealed partial class FakeTerminalDevice : ITerminalOutput
 {

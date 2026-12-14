@@ -2,7 +2,7 @@
 
   <!--
     A transactional, high-level terminal output library. Independent of
-    PwrZTree and PowerShell and shipped as its own NuGet package. See PwrZTree's CLAUDE.md, "Console writes are transactions".
+    VTree and PowerShell and shipped as its own NuGet package. See VTree's CLAUDE.md, "Console writes are transactions".
   -->
   <PropertyGroup>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>

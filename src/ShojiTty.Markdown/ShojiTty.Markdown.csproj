@@ -6,7 +6,7 @@
     document is laid out to a view's width as ShojiTty.Controls'
     DocumentLayout. Code blocks take any ILineColorizer (ShojiTty.Syntax's
     TextMate grammars), so the framework itself carries no parser.
-    See PwrZTree's CLAUDE.md, "Markdown in the viewer".
+    See VTree's CLAUDE.md, "Markdown in the viewer".
   -->
   <PropertyGroup>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
