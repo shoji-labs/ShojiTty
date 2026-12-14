@@ -43,6 +43,24 @@ public interface IProgramHistory
 }
 
 /// <summary>
+/// A <see cref="IProgramRelay"/> whose host can show part of the program's
+/// screen as selected and say what text it holds: a left drag over a pane
+/// showing the program then selects and copies it, unless the program asked
+/// for mouse reports itself.
+/// </summary>
+public interface IProgramSelection
+{
+    /// <summary>
+    /// The program's screen <paramref name="rowsBack"/> rows back in its
+    /// history (0: as it is now) with <paramref name="selection"/> shown as
+    /// selected, as the escape sequences that draw it from a blank one; the
+    /// selection's cells are the program's, from its top left. Its text goes
+    /// to <paramref name="text"/>. On the UI thread.
+    /// </summary>
+    ReadOnlyMemory<byte> ScreenSelected(int rowsBack, TextSelection selection, out string text);
+}
+
+/// <summary>
 /// A program whose console is held elsewhere (by a server, beyond a pipe),
 /// shown in a <see cref="TerminalPane"/> on any number of
 /// <see cref="TerminalView"/>s, or on none. Its output is followed whether
@@ -90,6 +108,15 @@ public sealed class RelayedProgram
     /// when the host keeps one (<see cref="IProgramHistory"/>).
     /// </summary>
     public int WheelRows { get; set; } = 3;
+
+    /// <summary>
+    /// Whether a left drag over a pane showing the program selects and
+    /// copies its text, when the host can show a selection
+    /// (<see cref="IProgramSelection"/>) and the program has not asked for
+    /// mouse reports. Off unless the host turns it on: the mouse then goes to
+    /// the program only, as it always did.
+    /// </summary>
+    public bool MouseSelection { get; set; }
 
     /// <summary>The title or progress changed, on the UI thread.</summary>
     public event EventHandler? Changed;
@@ -167,6 +194,10 @@ public sealed class RelayedProgram
         private readonly ViewportProxy _proxy;
         private bool _closed;
         private int _rowsBack; // how far back in the history the pane is scrolled; 0 shows the program now
+        private CellPosition? _selectFrom; // where the left button went down, in the program's cells, while it is held
+        private bool _selectBlock;
+        private TextSelection? _selection; // what the drag has chosen so far
+        private string _selectedText = string.Empty;
 
         public Showing(RelayedProgram program, TerminalView view, TerminalPaneController controller)
         {
@@ -192,9 +223,9 @@ public sealed class RelayedProgram
 
         public void Draw(byte[] chunk)
         {
-            if (_rowsBack > 0)
+            if (_rowsBack > 0 || _selection is not null)
             {
-                return; // scrolled back: the pane keeps showing the history, and is drawn anew when it returns
+                return; // scrolled back or selecting: the pane keeps what it shows, and is drawn anew when it returns
             }
 
             if (!Drawable)
@@ -229,6 +260,11 @@ public sealed class RelayedProgram
 
         private ReadOnlyMemory<byte> HostScreen()
         {
+            if (_selection is { } selection && _program._relay is IProgramSelection selecting)
+            {
+                return selecting.ScreenSelected(_rowsBack, selection, out _selectedText);
+            }
+
             if (_rowsBack > 0 && _program._relay is IProgramHistory history)
             {
                 var screen = history.ScreenBack(_rowsBack, out var shown);
@@ -303,13 +339,72 @@ public sealed class RelayedProgram
 
                     break;
                 case MouseInput mouse:
-                    _proxy.Mouse(mouse, program);
+                    if (!Select(mouse))
+                    {
+                        _proxy.Mouse(mouse, program);
+                    }
+
                     break;
             }
 
             if (program.WrittenCount > 0)
             {
                 _program._relay.Write(program.WrittenSpan);
+            }
+        }
+
+        // A left drag the program did not ask to hear of chooses text, as in
+        // a terminal: lines, or with Ctrl or Alt a rectangle, copied when the
+        // button is let go. True when the event was the selection's.
+        private bool Select(MouseInput mouse)
+        {
+            switch (mouse.Action)
+            {
+                case MouseAction.Press when mouse.Button == MouseButton.Left && CanSelect:
+                    _selectFrom = InProgram(mouse);
+                    _selectBlock = (mouse.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
+                    return true;
+                case MouseAction.Move when _selectFrom is { } from:
+                    var to = InProgram(mouse);
+                    if (_selection is not null || to != from)
+                    {
+                        _selection = new TextSelection(from, to, _selectBlock);
+                        Redraw();
+                    }
+
+                    return true;
+                case MouseAction.Release when _selectFrom is not null:
+                    var chosen = _selection is not null;
+                    _selectFrom = null;
+                    _selection = null;
+                    if (chosen)
+                    {
+                        Copy(_selectedText);
+                        _rowsBack = 0; // and back to the program as it is now
+                        Redraw();
+                    }
+
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // The host can show a selection, and the program has not asked for the mouse itself.
+        private bool CanSelect => _program.MouseSelection && _program._relay is IProgramSelection && !_program._follower.WantsMouse;
+
+        // The pointer's cell in the program's screen, kept inside it.
+        private CellPosition InProgram(MouseInput mouse) => new(
+            Math.Clamp(mouse.Row - _proxy.Top, 0, _proxy.Rows - 1),
+            Math.Clamp(mouse.Column - _proxy.Left, 0, _proxy.Columns - 1));
+
+        // Copy on select, as Windows Terminal does; OSC 52 reaches the desktop over SSH too.
+        private void Copy(string text)
+        {
+            if (text.Length > 0 && Drawable)
+            {
+                using var tx = _view.Terminal.BeginWrite();
+                tx.SetClipboard(text);
             }
         }
 
