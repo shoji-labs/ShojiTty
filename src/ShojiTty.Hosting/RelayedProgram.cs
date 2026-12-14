@@ -71,10 +71,20 @@ public sealed class RelayedProgram
     /// <summary>The title or progress changed, on the UI thread.</summary>
     public event EventHandler? Changed;
 
-    /// <summary>The program wrote <paramref name="output"/>; from any thread. It is drawn wherever it is shown, in order.</summary>
+    /// <summary>
+    /// The program wrote <paramref name="output"/>; from any thread. It is
+    /// drawn wherever it is shown, in order: at once on the UI thread, so a
+    /// host that updates its copy of the screen there keeps the two in step.
+    /// </summary>
     public void Output(ReadOnlySpan<byte> output)
     {
         var chunk = output.ToArray();
+        if (_ui.CheckAccess())
+        {
+            Write(chunk);
+            return;
+        }
+
         _ui.Post(() => Write(chunk));
     }
 
