@@ -202,6 +202,65 @@ public class WindowTests
     }
 
     [Fact]
+    public void A_dragged_border_reports_the_new_sizes_of_the_children_beside_it()
+    {
+        const int rows = 21, columns = 40, anyColumn = 5, dragRows = 4;
+        const int shared = (rows - 1) / 2;   // two children share the rows the border leaves
+        var screen = NewScreen();
+        var split = screen.Add(new SplitContainer(SplitOrientation.Rows) { Bounds = new Rect(0, 0, rows, columns) });
+        var top = split.Add(new Element(), 0);
+        var bottom = split.Add(new Element(), 0);
+        var moved = new List<SplitBorderMovedEventArgs>();
+        split.BorderMoved += Record;
+        void Record(object? sender, SplitBorderMovedEventArgs e) => moved.Add(e);
+        screen.Render(new Surface(rows, columns));
+        var border = shared;   // the row after the top child
+
+        screen.Dispatch(new MouseInput(MouseAction.Press, MouseButton.Left, border, anyColumn));
+        Assert.Empty(moved);   // a press alone moves nothing
+        screen.Dispatch(new MouseInput(MouseAction.Move, MouseButton.Left, border + dragRows, anyColumn));
+
+        var report = Assert.Single(moved);
+        Assert.Same(top, report.Before);
+        Assert.Same(bottom, report.After);
+        Assert.Equal(shared + dragRows, report.BeforeSize);
+        Assert.Equal(shared - dragRows, report.AfterSize);
+    }
+
+    // A look of the host's own: a rule in one colour, whatever the theme says.
+    private sealed class RedBorders : SplitBorderTemplate
+    {
+        public static readonly Style Red = new() { Foreground = Color.Red };
+
+        public List<SplitBorder> Drawn { get; } = [];
+
+        public override void Render(Canvas canvas, SplitContainer container, SplitBorder border)
+        {
+            Drawn.Add(border);
+            canvas.VerticalRule(0, border.Position, canvas.Height, Red);
+        }
+    }
+
+    [Fact]
+    public void A_border_template_decides_how_the_borders_look()
+    {
+        const int rows = 10, columns = 41, rightColumns = 15, anyRow = 3;
+        const int border = columns - rightColumns - 1;   // the column between the two
+        var screen = NewScreen();
+        var template = new RedBorders();
+        var split = screen.Add(new SplitContainer(SplitOrientation.Columns) { Bounds = new Rect(0, 0, rows, columns), BorderTemplate = template });
+        var left = split.Add(new Element(), 0);
+        var right = split.Add(new Element(), rightColumns);
+        var surface = new Surface(rows, columns);
+
+        screen.Render(surface);
+
+        Assert.Equal(new SplitBorder(SplitOrientation.Columns, border, left, right, IsDragged: false), template.Drawn[^1]);
+        Assert.Equal('│', surface.RowText(anyRow)[border]);
+        Assert.Equal(RedBorders.Red.Foreground, surface.StyleAt(anyRow, border).Foreground);
+    }
+
+    [Fact]
     public void A_border_cannot_squeeze_a_window_below_the_minimum()
     {
         var screen = NewScreen();
