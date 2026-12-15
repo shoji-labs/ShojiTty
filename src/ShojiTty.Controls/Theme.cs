@@ -91,6 +91,9 @@ public sealed record Theme
     /// <summary>A border while it is dragged.</summary>
     public Style Drag { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
 
+    /// <summary>The part of a border beside the active element (<see cref="ActiveBorderTemplate"/>).</summary>
+    public Style ActiveBorder { get; init; } = Style.Colors(Color.Green, Color.Black);
+
     /// <summary>A window's title bar.</summary>
     public Style TitleBar { get; init; } = Style.Colors(Color.White, Color.BrightBlack);
 
