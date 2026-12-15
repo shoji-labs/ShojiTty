@@ -260,6 +260,57 @@ public class WindowTests
         Assert.Equal(RedBorders.Red.Foreground, surface.StyleAt(anyRow, border).Foreground);
     }
 
+    // A window side by side with a column divided in two: left | (top / bottom).
+    private static (Screen Screen, SplitContainer Outer, Element Left, Element Top, Element Bottom) Divided(int rows, int columns, int rightColumns, int bottomRows, ActiveBorderTemplate template)
+    {
+        var screen = NewScreen(rows, columns);
+        var outer = screen.Add(new SplitContainer(SplitOrientation.Columns) { Bounds = new Rect(0, 0, rows, columns), BorderTemplate = template });
+        var left = outer.Add(new Element { IsFocusable = true }, 0);
+        var column = outer.Add(new SplitContainer(SplitOrientation.Rows) { BorderTemplate = template }, rightColumns);
+        var top = column.Add(new Element { IsFocusable = true }, 0);
+        var bottom = column.Add(new Element { IsFocusable = true }, bottomRows);
+        return (screen, outer, left, top, bottom);
+    }
+
+    [Fact]
+    public void The_borders_beside_the_active_element_light_up_across_nested_splits()
+    {
+        const int rows = 20, columns = 41, rightColumns = 20, bottomRows = 9;
+        const int divider = columns - rightColumns - 1;      // the column between left and the right column
+        const int middle = rows - bottomRows - 1;            // the row between top and bottom
+        const int besideTop = middle / 2, besideBottom = middle + 3, inTheRightColumn = divider + 5;
+        var template = new ActiveBorderTemplate();
+        var (screen, _, _, _, bottom) = Divided(rows, columns, rightColumns, bottomRows, template);
+        var surface = new Surface(rows, columns);
+        template.Active = bottom;
+
+        screen.Render(surface);
+
+        var lit = screen.Theme.ActiveBorder.Foreground;
+        Assert.Equal(lit, surface.StyleAt(besideBottom, divider).Foreground);       // the outer border, beside it
+        Assert.NotEqual(lit, surface.StyleAt(besideTop, divider).Foreground);       // and not beside the pane above it
+        Assert.Equal(lit, surface.StyleAt(middle, inTheRightColumn).Foreground);    // the inner border above it
+    }
+
+    [Fact]
+    public void With_no_active_element_the_focused_one_lights_its_borders()
+    {
+        const int rows = 20, columns = 41, rightColumns = 20, bottomRows = 9;
+        const int divider = columns - rightColumns - 1;
+        const int middle = rows - bottomRows - 1;
+        const int anyRow = 3, inTheRightColumn = divider + 5;
+        var template = new ActiveBorderTemplate();
+        var (screen, _, left, _, _) = Divided(rows, columns, rightColumns, bottomRows, template);
+        var surface = new Surface(rows, columns);
+        Assert.True(screen.Focus.Focus(left));
+
+        screen.Render(surface);
+
+        var lit = screen.Theme.ActiveBorder.Foreground;
+        Assert.Equal(lit, surface.StyleAt(anyRow, divider).Foreground);
+        Assert.NotEqual(lit, surface.StyleAt(middle, inTheRightColumn).Foreground); // not beside it
+    }
+
     [Fact]
     public void A_border_cannot_squeeze_a_window_below_the_minimum()
     {

@@ -51,6 +51,77 @@ public class SplitBorderTemplate
     }
 }
 
+/// <summary>
+/// Borders that light up beside one element, as tmux draws the line beside
+/// the active pane: the cells of a border next to <see cref="Active"/>, its
+/// corners included, are drawn in <see cref="ActiveStyle"/>; the rest, and a
+/// border being dragged, as <see cref="SplitBorderTemplate.Default"/> draws
+/// them. The element can be anywhere under the container, in a nested split
+/// too, so one template serves every container of a tree.
+/// </summary>
+public class ActiveBorderTemplate : SplitBorderTemplate
+{
+    // Each cell of a border is a rule of its own, so that only the part beside
+    // the active element changes style and all of it still joins.
+    private const int OneCell = 1;
+
+    /// <summary>The element whose borders light up; null: the element with the focus.</summary>
+    public Element? Active { get; set; }
+
+    /// <summary>The cells beside it; null: the theme's <see cref="Theme.ActiveBorder"/>.</summary>
+    public Style? ActiveStyle { get; set; }
+
+    /// <inheritdoc/>
+    public override void Render(Canvas canvas, SplitContainer container, SplitBorder border)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        var active = Active ?? container.Screen?.Focus.Focused;
+        if (border.IsDragged || active is null || !active.IsDescendantOf(container))
+        {
+            base.Render(canvas, container, border);
+            return;
+        }
+
+        var lit = ActiveStyle ?? container.Theme.ActiveBorder;
+        var sideBySide = border.Orientation == SplitOrientation.Columns;
+        var length = sideBySide ? canvas.Height : canvas.Width;
+        for (var along = 0; along < length; along++)
+        {
+            var style = Lights(container, border, along, active) ? lit : container.BorderStyle;
+            if (sideBySide)
+            {
+                canvas.VerticalRule(along, border.Position, OneCell, style);
+            }
+            else
+            {
+                canvas.HorizontalRule(border.Position, along, OneCell, style);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the cell <paramref name="along"/> the border is beside
+    /// <paramref name="active"/>: on the line next to one of its edges, between
+    /// its corners. A host with a rule of its own (tmux lights half the line
+    /// between two panes) overrides this.
+    /// </summary>
+    protected virtual bool Lights(SplitContainer container, SplitBorder border, int along, Element active)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        ArgumentNullException.ThrowIfNull(active);
+        var origin = container.ScreenBounds;
+        var at = active.ScreenBounds;
+        if (border.Orientation == SplitOrientation.Columns)
+        {
+            var (row, column) = (origin.Row + along, origin.Column + border.Position);
+            return (column == at.Column - 1 || column == at.Column + at.Width) && row >= at.Row - 1 && row <= at.Row + at.Height;
+        }
+
+        var (lineRow, lineColumn) = (origin.Row + border.Position, origin.Column + along);
+        return (lineRow == at.Row - 1 || lineRow == at.Row + at.Height) && lineColumn >= at.Column - 1 && lineColumn <= at.Column + at.Width;
+    }
+}
+
 /// <summary>The mouse moved a border of a <see cref="SplitContainer"/>: the two children beside it have new sizes.</summary>
 public sealed class SplitBorderMovedEventArgs(Element before, int beforeSize, Element after, int afterSize) : EventArgs
 {
