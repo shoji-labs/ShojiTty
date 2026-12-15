@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/shoji-labs/ShojiTty/compare/v0.10.0...v0.11.0) (2026-12-15)
+
+
+### Features
+
+* borders light up beside the active element ([#50](https://github.com/shoji-labs/ShojiTty/issues/50)) ([596981a](https://github.com/shoji-labs/ShojiTty/commit/596981a72ee462abf665166dc907b246b62c590c))
+
 ## [0.10.0](https://github.com/shoji-labs/ShojiTty/compare/v0.9.0...v0.10.0) (2026-12-14)
 
 
