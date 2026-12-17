@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/shoji-labs/ShojiTty/compare/v0.16.0...v0.17.0) (2026-12-17)
+
+
+### Features
+
+* **Controls:** Badge, a framed label over the screen with large digits ([#66](https://github.com/shoji-labs/ShojiTty/issues/66)) ([06c516d](https://github.com/shoji-labs/ShojiTty/commit/06c516d69e330d55fe5850a41ece5739be94b35f))
+
 ## [0.16.0](https://github.com/shoji-labs/ShojiTty/compare/v0.15.1...v0.16.0) (2026-12-17)
 
 
