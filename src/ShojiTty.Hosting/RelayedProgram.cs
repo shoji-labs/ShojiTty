@@ -267,6 +267,11 @@ public sealed class RelayedProgram
     {
         ArgumentNullException.ThrowIfNull(text);
         _ui.VerifyAccess();
+        foreach (var showing in _showings)
+        {
+            showing.BackToTheProgram(); // where the paste lands, as a pane's own paste does
+        }
+
         var program = new ArrayBufferWriter<byte>();
         _follower.Paste(text, program);
         if (program.WrittenCount > 0)
@@ -798,18 +803,24 @@ public sealed class RelayedProgram
 
         public void Paste(string text)
         {
-            if (_copying)
-            {
-                StopCopying();
-            }
-
-            Scroll(-_rowsBack);
+            BackToTheProgram();
             var program = new ArrayBufferWriter<byte>();
             _proxy.Paste(text, program);
             if (program.WrittenCount > 0)
             {
                 _program._relay.Write(program.WrittenSpan);
             }
+        }
+
+        // Out of copy mode and the history, to the program's screen.
+        public void BackToTheProgram()
+        {
+            if (_copying)
+            {
+                StopCopying();
+            }
+
+            Scroll(-_rowsBack);
         }
 
         // The right click's menu at the pointer: Paste when the clipboard
