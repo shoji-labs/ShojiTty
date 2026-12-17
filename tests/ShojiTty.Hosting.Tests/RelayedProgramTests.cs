@@ -544,6 +544,33 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task Copy_mode_searches_back_through_the_history_and_moves_by_words()
+    {
+        const int historyLimit = 100, extraRows = 8;
+        const string searchUp = "?", enter = "\r", lineStart = "0", nextWord = "w", select = "v", wordEnd = "e", copy = "y";
+        const string sought = "needle", wanted = "second";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var (columns, rows) = (ProgramColumns - (2 * PaneFrame), ProgramRows - (2 * PaneFrame));
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, columns, rows, historyLimit));
+        var lines = Enumerable.Range(0, rows + extraRows).Select(i => i == 1 ? $"first {wanted} {sought}" : $"filler-{i:D2}").ToArray();
+        program.Output(Encoding.UTF8.GetBytes(string.Join("\r\n", lines)));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        var view = await ShowAsync(app, program, output, input);
+        string? copied = null;
+        await app.Ui.InvokeAsync(() => program.Copied += (_, text) => copied = text);
+
+        Assert.True(await app.Ui.InvokeAsync(() => program.CopyMode(view)));
+        foreach (var key in new[] { searchUp, sought, enter, lineStart, nextWord, select, wordEnd, copy })
+        {
+            input.Type(key);
+        }
+
+        await UntilAsync(() => copied is not null);
+        Assert.Equal(wanted, copied); // the search went up into the history, w and e took the next word
+    }
+
+    [Fact]
     public async Task Without_the_history_kept_here_there_is_no_copy_mode()
     {
         using var app = new HeadlessApplication();

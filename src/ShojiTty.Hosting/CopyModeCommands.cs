@@ -39,6 +39,27 @@ public static class CopyModeCommands
     /// <summary>The last row of the screen.</summary>
     public static RoutedCommand Bottom { get; } = new("{G} Bottom", "The last row of the screen as it is now", new KeyInput(KeyCode.Character, 'G'));
 
+    /// <summary>The start of the next word, on this line or the ones after it.</summary>
+    public static RoutedCommand WordNext { get; } = new("{w} Next word", "The cursor to the start of the next word", new KeyInput(KeyCode.Character, 'w'));
+
+    /// <summary>The start of this word, or of the one before it.</summary>
+    public static RoutedCommand WordBack { get; } = new("{b} Word back", "The cursor to the start of the word, or of the one before", new KeyInput(KeyCode.Character, 'b'));
+
+    /// <summary>The end of this word, or of the next one.</summary>
+    public static RoutedCommand WordEnd { get; } = new("{e} Word end", "The cursor to the end of the word, or of the next one", new KeyInput(KeyCode.Character, 'e'));
+
+    /// <summary>Asks for text and goes to where it next appears, down from the cursor.</summary>
+    public static RoutedCommand SearchDown { get; } = new("{/} Search down", "Type text, then Enter: the cursor goes to where it next appears", new KeyInput(KeyCode.Character, '/'));
+
+    /// <summary>Asks for text and goes to where it last appeared, up from the cursor.</summary>
+    public static RoutedCommand SearchUp { get; } = new("{?} Search up", "Type text, then Enter: the cursor goes to where it appeared before", new KeyInput(KeyCode.Character, '?'));
+
+    /// <summary>The search again, the way it went.</summary>
+    public static RoutedCommand SearchAgain { get; } = new("{n} Next match", "The search again, the way it went", new KeyInput(KeyCode.Character, 'n'));
+
+    /// <summary>The search again, the other way.</summary>
+    public static RoutedCommand SearchReverse { get; } = new("{N} Previous match", "The search again, the other way", new KeyInput(KeyCode.Character, 'N'));
+
     /// <summary>The selection starts at the cursor; moving the cursor stretches it.</summary>
     public static RoutedCommand Select { get; } = new("{Space v} Select", "Starts the selection at the cursor", new KeyInput(KeyCode.Character, ' '), new KeyInput(KeyCode.Character, 'v'));
 
@@ -56,5 +77,5 @@ public static class CopyModeCommands
 
     /// <summary>Every copy-mode command, for a list of keys.</summary>
     public static IReadOnlyList<RoutedCommand> All { get; } =
-        [Up, Down, Left, Right, LineStart, LineEnd, PageUp, PageDown, Top, Bottom, Select, Rectangle, Copy, ClearSelection, Leave];
+        [Up, Down, Left, Right, LineStart, LineEnd, WordNext, WordBack, WordEnd, PageUp, PageDown, Top, Bottom, SearchDown, SearchUp, SearchAgain, SearchReverse, Select, Rectangle, Copy, ClearSelection, Leave];
 }
