@@ -331,6 +331,9 @@ public sealed class RelayedProgram
         private (int Line, int Column)? _copyAnchor; // where the selection started, as a line of the history and screen together
         private bool _copyBlock;
         private int _copySeenHistory; // the history's rows when last drawn, so new output keeps the shown rows in place
+        private string? _searchTyped; // the search being typed in copy mode; null when none is
+        private bool _searchTypedUp;
+        private (string Text, bool Up)? _lastSearch;
 
         public Showing(RelayedProgram program, TerminalView view, TerminalPaneController controller)
         {
@@ -527,7 +530,9 @@ public sealed class RelayedProgram
             _copySeenHistory = model.HistoryCount;
             var shown = CopySelection(model);
             _selectedText = _copyAnchor is null ? string.Empty : model.TextOf(_rowsBack, shown, SelectionNewLine);
-            var position = $"[{_rowsBack}/{model.HistoryCount}]";
+            var position = _searchTyped is { } typed
+                ? $"{(_searchTypedUp ? "Search up" : "Search down")}: {typed}"
+                : $"[{_rowsBack}/{model.HistoryCount}]";
             return Encoding.UTF8.GetBytes(model.FormattedBack(_rowsBack, shown, position, _program.ScrollPositionStyle));
         }
 
@@ -549,6 +554,17 @@ public sealed class RelayedProgram
             var model = _program.Model!;
             var (row, column) = (_copyCursor.Row, _copyCursor.Column);
             var history = model.HistoryCount;
+            if (_searchTyped is not null)
+            {
+                SearchKey(model, key);
+                return;
+            }
+
+            if (CopyMoves(model, key))
+            {
+                return;
+            }
+
             if (CopyModeCommands.Copy.Takes(key))
             {
                 Copy(_selectedText);
@@ -635,6 +651,270 @@ public sealed class RelayedProgram
 
             _copyCursor = new CellPosition(row, column);
             Redraw();
+        }
+
+        // Copy mode's word motions and search, which move the cursor through
+        // the history and the screen as lines of text. False for other keys.
+        private bool CopyMoves(ScreenModel model, KeyInput key)
+        {
+            var line = model.HistoryCount - _rowsBack + _copyCursor.Row;
+            var text = LineText(model, line);
+            var at = CharAt(text, _copyCursor.Column);
+            (int Line, int Index)? to;
+            if (CopyModeCommands.WordNext.Takes(key))
+            {
+                to = WordNext(model, line, at);
+            }
+            else if (CopyModeCommands.WordBack.Takes(key))
+            {
+                to = WordBack(model, line, at);
+            }
+            else if (CopyModeCommands.WordEnd.Takes(key))
+            {
+                to = WordEnd(model, line, at);
+            }
+            else if (CopyModeCommands.SearchDown.Takes(key) || CopyModeCommands.SearchUp.Takes(key))
+            {
+                _searchTyped = string.Empty;
+                _searchTypedUp = CopyModeCommands.SearchUp.Takes(key);
+                Redraw();
+                return true;
+            }
+            else if (CopyModeCommands.SearchAgain.Takes(key) && _lastSearch is { } again)
+            {
+                to = Find(model, line, at, again.Text, again.Up);
+            }
+            else if (CopyModeCommands.SearchReverse.Takes(key) && _lastSearch is { } reverse)
+            {
+                to = Find(model, line, at, reverse.Text, !reverse.Up);
+            }
+            else
+            {
+                return false;
+            }
+
+            if (to is { } found)
+            {
+                MoveTo(model, found.Line, TextCells.Width(LineText(model, found.Line)[..found.Index]));
+            }
+
+            Redraw();
+            return true;
+        }
+
+        // A key while a search is typed: text, Backspace, Enter to search, Esc to give up.
+        private void SearchKey(ScreenModel model, KeyInput key)
+        {
+            switch (key.Key)
+            {
+                case KeyCode.Enter:
+                    var typed = _searchTyped!;
+                    _searchTyped = null;
+                    if (typed.Length > 0)
+                    {
+                        _lastSearch = (typed, _searchTypedUp);
+                        var line = model.HistoryCount - _rowsBack + _copyCursor.Row;
+                        var at = CharAt(LineText(model, line), _copyCursor.Column);
+                        if (Find(model, line, at, typed, _searchTypedUp) is { } found)
+                        {
+                            MoveTo(model, found.Line, TextCells.Width(LineText(model, found.Line)[..found.Index]));
+                        }
+                    }
+
+                    break;
+                case KeyCode.Escape:
+                    _searchTyped = null;
+                    break;
+                case KeyCode.Backspace:
+                    _searchTyped = _searchTyped!.Length > 0 ? _searchTyped[..^1] : null;
+                    break;
+                case KeyCode.Character when key.Modifiers is KeyModifiers.None or KeyModifiers.Shift:
+                    _searchTyped += key.Character;
+                    break;
+                default:
+                    return;
+            }
+
+            Redraw();
+        }
+
+        // The text of a line of the history and screen together (0 is the
+        // oldest row of the history).
+        private static string LineText(ScreenModel model, int line)
+        {
+            var history = model.HistoryCount;
+            var back = Math.Clamp(history - line, 0, history);
+            var row = line - history + back;
+            var whole = new TextSelection(new CellPosition(row, 0), new CellPosition(row, model.Columns - 1), IsBlock: false);
+            return model.TextOf(back, whole, SelectionNewLine);
+        }
+
+        // The index of the character at a column of a line's text.
+        private static int CharAt(string text, int column)
+        {
+            var index = 0;
+            while (index < text.Length && TextCells.Width(text[..(index + 1)]) <= column)
+            {
+                index++;
+            }
+
+            return index;
+        }
+
+        // The cursor to a line and column, scrolled into the pane when it is not shown.
+        private void MoveTo(ScreenModel model, int line, int column)
+        {
+            var history = model.HistoryCount;
+            var top = history - _rowsBack;
+            if (line < top || line >= top + model.Rows)
+            {
+                _rowsBack = Math.Clamp(history - line + (model.Rows / 2), 0, history);
+                top = history - _rowsBack;
+            }
+
+            _copyCursor = new CellPosition(line - top, Math.Clamp(column, 0, model.Columns - 1));
+        }
+
+        // vi's word classes: blanks, letters and digits, and the rest.
+        private static int WordClass(char c) => char.IsWhiteSpace(c) ? 0 : char.IsLetterOrDigit(c) || c == '_' ? 1 : 2;
+
+        private static int LineCount(ScreenModel model) => model.HistoryCount + model.Rows;
+
+        // vi's w: past this word and the blanks after it, on to the next lines.
+        private static (int Line, int Index)? WordNext(ScreenModel model, int line, int index)
+        {
+            var text = LineText(model, line);
+            if (index < text.Length && WordClass(text[index]) is var start and not 0)
+            {
+                while (index < text.Length && WordClass(text[index]) == start)
+                {
+                    index++;
+                }
+            }
+
+            while (true)
+            {
+                while (index < text.Length && WordClass(text[index]) == 0)
+                {
+                    index++;
+                }
+
+                if (index < text.Length)
+                {
+                    return (line, index);
+                }
+
+                if (++line >= LineCount(model))
+                {
+                    return null;
+                }
+
+                (text, index) = (LineText(model, line), 0);
+                if (text.Length == 0)
+                {
+                    return (line, 0); // vi stops at an empty line
+                }
+            }
+        }
+
+        // vi's b: back over blanks (to the lines before), then to the word's start.
+        private static (int Line, int Index)? WordBack(ScreenModel model, int line, int index)
+        {
+            var text = LineText(model, line);
+            index--;
+            while (true)
+            {
+                while (index >= 0 && WordClass(text[index]) == 0)
+                {
+                    index--;
+                }
+
+                if (index >= 0)
+                {
+                    break;
+                }
+
+                if (--line < 0)
+                {
+                    return null;
+                }
+
+                text = LineText(model, line);
+                index = text.Length - 1;
+            }
+
+            var kind = WordClass(text[index]);
+            while (index > 0 && WordClass(text[index - 1]) == kind)
+            {
+                index--;
+            }
+
+            return (line, index);
+        }
+
+        // vi's e: on past blanks (to the lines after), then to the word's end.
+        private static (int Line, int Index)? WordEnd(ScreenModel model, int line, int index)
+        {
+            var text = LineText(model, line);
+            index++;
+            while (true)
+            {
+                while (index < text.Length && WordClass(text[index]) == 0)
+                {
+                    index++;
+                }
+
+                if (index < text.Length)
+                {
+                    break;
+                }
+
+                if (++line >= LineCount(model))
+                {
+                    return null;
+                }
+
+                (text, index) = (LineText(model, line), 0);
+            }
+
+            var kind = WordClass(text[index]);
+            while (index < text.Length - 1 && WordClass(text[index + 1]) == kind)
+            {
+                index++;
+            }
+
+            return (line, index);
+        }
+
+        // Where `search` appears next after (or, up, last before) a line and
+        // character, round past the end; in any case unless it has a capital.
+        private static (int Line, int Index)? Find(ScreenModel model, int line, int index, string search, bool up)
+        {
+            var comparison = search.Any(char.IsUpper) ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            var lines = LineCount(model);
+            for (var step = 0; step <= lines; step++)
+            {
+                var at = ((up ? line - step : line + step) % lines + lines) % lines;
+                var text = LineText(model, at);
+                int found;
+                if (up)
+                {
+                    var before = step == 0 ? index - 1 : text.Length - 1;
+                    found = before < 0 ? -1 : text.LastIndexOf(search, Math.Min(before, text.Length - 1), comparison);
+                }
+                else
+                {
+                    var after = step == 0 ? index + 1 : 0;
+                    found = after > text.Length ? -1 : text.IndexOf(search, after, comparison);
+                }
+
+                if (found >= 0)
+                {
+                    return (at, found);
+                }
+            }
+
+            return null;
         }
 
         // The wheel the program did not take scrolls through the history.
