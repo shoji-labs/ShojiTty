@@ -527,6 +527,23 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task A_paste_with_no_view_named_ends_copy_mode_where_the_program_is_shown()
+    {
+        const int historyLimit = 100;
+        const string pasted = "pasted-text";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows, historyLimit));
+        var view = await ShowAsync(app, program, new RecordingOutput());
+        Assert.True(await app.Ui.InvokeAsync(() => program.CopyMode(view)));
+
+        await app.Ui.InvokeAsync(() => program.Paste(pasted));
+
+        Assert.False(await app.Ui.InvokeAsync(() => program.IsCopying(view)));
+        await UntilAsync(() => relay.Written.Contains(pasted, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Without_the_history_kept_here_there_is_no_copy_mode()
     {
         using var app = new HeadlessApplication();
