@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/shoji-labs/ShojiTty/compare/v0.11.0...v0.12.0) (2026-12-17)
+
+
+### Features
+
+* Screen.Content fills the screen; Grid.ShowBorders lets tracks touch ([#52](https://github.com/shoji-labs/ShojiTty/issues/52)) ([70000d1](https://github.com/shoji-labs/ShojiTty/commit/70000d1cd80c651050c0aa9066823eb1406bd8c9))
+
 ## [0.11.0](https://github.com/shoji-labs/ShojiTty/compare/v0.10.0...v0.11.0) (2026-12-15)
 
 
