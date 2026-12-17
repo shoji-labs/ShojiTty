@@ -5,15 +5,25 @@ namespace ShojiTty.Terminal;
 /// <summary>
 /// Turns raw input into events and routes query answers to the waiting query.
 /// </summary>
-internal sealed class TerminalInput : ITerminalInputSink
+internal sealed class TerminalInput : ITerminalInputSink, IDisposable
 {
     private static readonly TimeSpan EscapeTimeout = TimeSpan.FromMilliseconds(30);
+
+    // When a sequence is left pending, how long after the input it is looked at again.
+    private static readonly TimeSpan PendingCheck = EscapeTimeout + TimeSpan.FromMilliseconds(10);
 
     private readonly VtInputParser _parser = new();
     private readonly Channel<InputEvent> _events = Channel.CreateUnbounded<InputEvent>(new UnboundedChannelOptions { SingleReader = false });
     private readonly object _lock = new();
     private QueryBatch? _batch;
     private long _lastInputTicks;
+
+    // Looks at a pending sequence again once the wait for its rest is over:
+    // an input that delivers what is pushed to it (a relay's) says it is
+    // idle only when more comes, and a lone ESC would wait for the next key.
+    private readonly Timer _pendingCheck;
+
+    public TerminalInput() => _pendingCheck = new Timer(_ => OnIdle());
 
     public ChannelReader<InputEvent> Events => _events.Reader;
 
@@ -28,6 +38,11 @@ internal sealed class TerminalInput : ITerminalInputSink
                 {
                     Route(item);
                 }
+            }
+
+            if (_parser.HasPending)
+            {
+                _pendingCheck.Change(PendingCheck, Timeout.InfiniteTimeSpan);
             }
         }
     }
@@ -47,6 +62,8 @@ internal sealed class TerminalInput : ITerminalInputSink
     }
 
     public void OnEnded() => _events.Writer.TryComplete();
+
+    public void Dispose() => _pendingCheck.Dispose();
 
     /// <summary>Registers the batch that answers go to until its fence arrives.</summary>
     public void Begin(QueryBatch batch)

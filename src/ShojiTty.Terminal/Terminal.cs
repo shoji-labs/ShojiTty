@@ -399,6 +399,7 @@ public sealed partial class Terminal : IDisposable
         {
             _disposed = true;
             _inputSource?.Dispose();
+            _input?.Dispose();
             (_output as IDisposable)?.Dispose();
             _gate.Dispose();
         }
