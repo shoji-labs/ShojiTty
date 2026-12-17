@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Text;
 using ShojiTty.Terminal;
 using ShojiTty.Controls;
 
@@ -71,6 +72,9 @@ public interface IProgramSelection
 /// The output comes from any thread (<see cref="Output"/>); everything else
 /// happens on the UI thread. The program's size is the host's to decide
 /// (<see cref="Resize"/>): a pane shows the program at the pane's size.
+/// Made with a history limit, it keeps the program's screen and history
+/// itself (<see cref="Model"/>): the host then only relays bytes, and the
+/// wheel and a left drag scroll and select in what is kept here.
 /// </remarks>
 public sealed class RelayedProgram
 {
@@ -87,6 +91,35 @@ public sealed class RelayedProgram
         _follower = new ViewportProxy(0, 0, Math.Max(1, rows), Math.Max(1, columns));
         _follower.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>
+    /// A program of <paramref name="columns"/> by <paramref name="rows"/>,
+    /// relayed by <paramref name="relay"/>, whose screen and last
+    /// <paramref name="historyLimit"/> rows of history are kept here
+    /// (<see cref="Model"/>): a pane is drawn from them, and the host's
+    /// <see cref="IProgramRelay.Screen"/>, <see cref="IProgramHistory"/> and
+    /// <see cref="IProgramSelection"/> are not asked.
+    /// </summary>
+    public RelayedProgram(UiThread ui, IProgramRelay relay, int columns, int rows, int historyLimit)
+        : this(ui, relay, columns, rows)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(historyLimit);
+        Model = new ScreenModel(Math.Max(1, rows), Math.Max(1, columns), historyLimit);
+    }
+
+    /// <summary>
+    /// The program's screen and history, when kept here (made with a history
+    /// limit): what a host reads to give the program's text, cells, cursor
+    /// or modes. Read it on the UI thread.
+    /// </summary>
+    public ScreenModel? Model { get; }
+
+    /// <summary>
+    /// The look of the position shown at the top right of a pane scrolled
+    /// back through the <see cref="Model"/>'s history, as
+    /// <c>[rows back/history rows]</c>.
+    /// </summary>
+    public Style ScrollPositionStyle { get; set; } = new() { Inverse = true };
 
     /// <summary>The title the program gave itself (OSC 0/2), if any.</summary>
     public string? Title => _follower.Title is { Length: > 0 } title ? title : null;
@@ -105,15 +138,15 @@ public sealed class RelayedProgram
 
     /// <summary>
     /// Rows one notch of the mouse wheel scrolls back through the history,
-    /// when the host keeps one (<see cref="IProgramHistory"/>).
+    /// when one is kept (<see cref="Model"/>, or the host's <see cref="IProgramHistory"/>).
     /// </summary>
     public int WheelRows { get; set; } = 3;
 
     /// <summary>
     /// Whether a left drag over a pane showing the program selects and
     /// copies its text, and the right button pastes the terminal's
-    /// clipboard into it, when the host can show a selection
-    /// (<see cref="IProgramSelection"/>) and the program has not asked for
+    /// clipboard into it, when a selection can be shown (<see cref="Model"/>,
+    /// or the host's <see cref="IProgramSelection"/>) and the program has not asked for
     /// mouse reports. Off unless the host turns it on: the mouse then goes to
     /// the program only, as it always did.
     /// </summary>
@@ -151,6 +184,7 @@ public sealed class RelayedProgram
         }
 
         _follower.Move(0, 0, rows, columns);
+        Model?.Resize(rows, columns);
         _relay.Resize(columns, rows);
     }
 
@@ -170,8 +204,12 @@ public sealed class RelayedProgram
         return showing;
     }
 
+    // A history to scroll through: kept here, or by the host.
+    private bool KeptHistory => Model is not null || _relay is IProgramHistory;
+
     private void Write(byte[] chunk)
     {
+        Model?.Write(chunk);
         var replies = new ArrayBufferWriter<byte>();
         _follower.Output(chunk, new ArrayBufferWriter<byte>(), replies);
         if (replies.WrittenCount > 0)
@@ -264,6 +302,11 @@ public sealed class RelayedProgram
 
         private ReadOnlyMemory<byte> HostScreen()
         {
+            if (_program.Model is { } model)
+            {
+                return KeptScreen(model);
+            }
+
             if (_selection is { } selection && _program._relay is IProgramSelection selecting)
             {
                 return selecting.ScreenSelected(_rowsBack, selection, out _selectedText);
@@ -280,11 +323,32 @@ public sealed class RelayedProgram
             return _program._relay.Screen();
         }
 
-        // The wheel the program did not take scrolls through the host's history.
+        // The screen kept here: as it is now, or scrolled back with its
+        // position at the top right, with the selection shown.
+        private ReadOnlyMemory<byte> KeptScreen(ScreenModel model)
+        {
+            _rowsBack = Math.Min(_rowsBack, model.HistoryCount);
+            if (_selection is { } selection)
+            {
+                _selectedText = model.TextOf(_rowsBack, selection, SelectionNewLine);
+            }
+
+            if (_rowsBack == 0 && _selection is null)
+            {
+                return Encoding.UTF8.GetBytes(model.FormattedWithModes());
+            }
+
+            var position = _rowsBack > 0 ? $"[{_rowsBack}/{model.HistoryCount}]" : null;
+            return Encoding.UTF8.GetBytes(model.FormattedBack(_rowsBack, _selection, position, _program.ScrollPositionStyle));
+        }
+
+        private const string SelectionNewLine = "\r\n"; // copied lines end as Windows ends them
+
+        // The wheel the program did not take scrolls through the history.
         private void Scroll(int rows)
         {
             var wanted = Math.Max(0, _rowsBack + rows);
-            if (_program._relay is IProgramHistory && wanted != _rowsBack)
+            if (_program.KeptHistory && wanted != _rowsBack)
             {
                 _rowsBack = wanted;
                 Redraw();
@@ -408,7 +472,7 @@ public sealed class RelayedProgram
         }
 
         // The host can show a selection, and the program has not asked for the mouse itself.
-        private bool CanSelect => _program.MouseSelection && _program._relay is IProgramSelection && !_program._follower.WantsMouse;
+        private bool CanSelect => _program.MouseSelection && (_program.Model is not null || _program._relay is IProgramSelection) && !_program._follower.WantsMouse;
 
         // The pointer's cell in the program's screen, kept inside it.
         private CellPosition InProgram(MouseInput mouse) => new(

@@ -55,6 +55,106 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         return sb.ToString();
     }
 
+    /// <summary>
+    /// The escape sequences that draw the screen on a terminal of the same
+    /// size and put that terminal where the program left its own: on the
+    /// alternate screen if the program is, with its input modes
+    /// (<see cref="Formatted"/>, then <see cref="ModesFormatted"/>).
+    /// </summary>
+    public string FormattedWithModes() =>
+        (AlternateScreen ? Csi + "?1049h" : string.Empty) + Formatted() + ModesFormatted();
+
+    /// <summary>
+    /// The escape sequences that draw the screen as it was
+    /// <paramref name="rowsBack"/> rows back in its history (no further than
+    /// the history goes; 0: as it is now), on a terminal of the same size,
+    /// with the cursor hidden: what a pane shows while it is scrolled back,
+    /// or while text is being chosen in it.
+    /// </summary>
+    /// <param name="rowsBack">How far back; clamped to <see cref="HistoryCount"/>.</param>
+    /// <param name="selection">Cells to draw inverted, in the view's rows and columns from its top left.</param>
+    /// <param name="label">Text drawn last at the top right (a position marker such as <c>[5/200]</c>), if any.</param>
+    /// <param name="labelStyle">The label's attributes, over the defaults.</param>
+    public string FormattedBack(int rowsBack, TextSelection? selection = null, string? label = null, Style labelStyle = default)
+    {
+        var top = HistoryCount - Math.Clamp(rowsBack, 0, HistoryCount);
+        var sb = new StringBuilder();
+        Vt.CursorVisible(sb, false);
+        Vt.SgrResetAll(sb);
+        sb.Append(Csi).Append('H');
+        Vt.EraseScreen(sb);
+
+        var pen = TextAttributes.Defaults;
+        for (var row = 0; row < Rows; row++)
+        {
+            var line = LineAt(top + row);
+            var width = Math.Min(line.Columns, Columns);
+            var (from, to) = selection?.ColumnsOn(row, width) ?? (0, 0);
+            var length = Math.Max(Math.Min(line.Length, width), to);
+            if (length == 0)
+            {
+                continue;
+            }
+
+            Vt.MoveTo(sb, row, 0);
+            for (var column = 0; column < length; column++)
+            {
+                var cell = line.Cells[column];
+                if (cell.IsRightHalf)
+                {
+                    continue;
+                }
+
+                var attributes = column >= from && column < to
+                    ? cell.Attributes with { Inverse = !cell.Attributes.Inverse }
+                    : cell.Attributes;
+                Vt.SgrDiff(sb, pen, attributes);
+                pen = attributes;
+                _graphemes.Append(sb, cell);
+            }
+        }
+
+        if (label is { Length: > 0 })
+        {
+            var labelAttributes = labelStyle.ApplyTo(TextAttributes.Defaults);
+            Vt.MoveTo(sb, 0, Math.Max(0, Columns - TextCells.Width(label)));
+            Vt.SgrDiff(sb, pen, labelAttributes);
+            pen = labelAttributes;
+            sb.Append(label);
+        }
+
+        Vt.SgrDiff(sb, pen, TextAttributes.Defaults);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The text of the cells <paramref name="selection"/> chooses on the
+    /// screen as it was <paramref name="rowsBack"/> rows back, rows joined by
+    /// <paramref name="newLine"/>, each without its trailing blanks, as a
+    /// terminal copies it.
+    /// </summary>
+    public string TextOf(int rowsBack, TextSelection selection, string newLine)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(newLine);
+        var top = HistoryCount - Math.Clamp(rowsBack, 0, HistoryCount);
+        var rows = new List<string>();
+        for (var row = Math.Max(0, selection.Start.Row); row <= Math.Min(Rows - 1, selection.End.Row); row++)
+        {
+            var line = LineAt(top + row);
+            var (from, to) = selection.ColumnsOn(row, Math.Min(line.Columns, Columns));
+            var text = new StringBuilder();
+            for (var column = Math.Max(0, from); column < to; column++)
+            {
+                _graphemes.Append(text, line.Cells[column]);
+            }
+
+            rows.Add(text.ToString().TrimEnd());
+        }
+
+        return string.Join(newLine, rows);
+    }
+
     /// <summary>The escape sequences that put a terminal in the input modes the program asked for: cursor keys, keypad, bracketed paste, focus and mouse reports.</summary>
     public string ModesFormatted()
     {
