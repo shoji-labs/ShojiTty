@@ -88,7 +88,6 @@ public sealed class ContextMenu : Element
     private readonly IReadOnlyList<MenuItem> _entries;
     private readonly HashSet<MenuItem> _expanded = new(ReferenceEqualityComparer.Instance);
     private readonly List<(MenuItem Item, int Depth)> _rows = [];
-    private Element? _previousFocus;
     private Screen? _shownOn;
 
     /// <summary>A menu of <paramref name="items"/>, the first enabled one selected.</summary>
@@ -230,7 +229,7 @@ public sealed class ContextMenu : Element
     {
         ArgumentNullException.ThrowIfNull(screen);
         Place(screen, row, column);
-        _previousFocus = screen.Focus.Focused;
+        ReturnFocus = screen.Focus.Focused;
         _shownOn = screen;
         screen.Add(this);
         screen.PreviewMouse += OnScreenMouse;
@@ -238,7 +237,14 @@ public sealed class ContextMenu : Element
         screen.Focus.Focus(this);
     }
 
-    /// <summary>Closes without choosing; focus returns to where it was.</summary>
+    /// <summary>
+    /// Where the focus goes when the menu closes: what had it when the menu
+    /// opened, unless the app moved it meanwhile (the element it would have
+    /// focused, had the menu not held the focus).
+    /// </summary>
+    public Element? ReturnFocus { get; set; }
+
+    /// <summary>Closes without choosing; focus returns to <see cref="ReturnFocus"/>.</summary>
     public void Close()
     {
         if (_shownOn is not { } screen)
@@ -250,7 +256,7 @@ public sealed class ContextMenu : Element
         screen.PreviewMouse -= OnScreenMouse;
         screen.PreviewWheel -= OnScreenWheel;
         screen.Remove(this);
-        if (_previousFocus is { } previous && previous.Screen == screen)
+        if (ReturnFocus is { } previous && previous.Screen == screen)
         {
             screen.Focus.Focus(previous);
         }
