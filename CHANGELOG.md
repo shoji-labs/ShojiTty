@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/shoji-labs/ShojiTty/compare/v0.12.0...v0.13.0) (2026-12-17)
+
+
+### Features
+
+* relayed programs can keep their own screen and history and draw scrollback and selection ([#54](https://github.com/shoji-labs/ShojiTty/issues/54)) ([3be603d](https://github.com/shoji-labs/ShojiTty/commit/3be603ddb61bdd436a703a8e954c70ca5efa601f))
+
 ## [0.12.0](https://github.com/shoji-labs/ShojiTty/compare/v0.11.0...v0.12.0) (2026-12-17)
 
 
