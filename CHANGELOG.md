@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/shoji-labs/ShojiTty/compare/v0.21.1...v0.22.0) (2026-12-17)
+
+
+### Features
+
+* **hosting:** search and word motions in copy mode ([#78](https://github.com/shoji-labs/ShojiTty/issues/78)) ([707b3a7](https://github.com/shoji-labs/ShojiTty/commit/707b3a733f1fb7815da7c54a38ef6e95cd03d748))
+
 ## [0.21.1](https://github.com/shoji-labs/ShojiTty/compare/v0.21.0...v0.21.1) (2026-12-17)
 
 
