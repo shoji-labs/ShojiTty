@@ -424,4 +424,60 @@ public class ScreenModelTests
         Assert.InRange(row, 0, model.Rows - 1);
         Assert.InRange(cursorColumn, 0, model.Columns - 1);
     }
+
+    [Fact]
+    public void Scrolled_back_the_screen_drawn_is_the_rows_that_many_above_with_the_position_at_the_top_right()
+    {
+        const int rows = 3, columns = 20, written = 6, rowsBack = 2;
+        const string position = "[2/3]";
+        var model = Model(rows, columns);
+        var lines = Enumerable.Range(0, written).Select(i => $"line-{i}").ToArray();
+        Write(model, string.Join("\r\n", lines));
+        var historyRows = written - rows;
+        Assert.Equal(historyRows, model.HistoryCount);
+
+        var copy = Model(rows, columns, NoHistory);
+        Write(copy, model.FormattedBack(rowsBack, label: position));
+
+        var firstShown = historyRows - rowsBack;
+        Assert.Equal(lines[firstShown], copy.LineText(0)[..lines[firstShown].Length]);
+        Assert.EndsWith(position, copy.LineText(0), StringComparison.Ordinal);
+        Assert.Equal(lines[firstShown + 1], copy.LineText(1));
+        Assert.Equal(lines[firstShown + 2], copy.LineText(2));
+        Assert.False(copy.CursorVisible);
+    }
+
+    [Fact]
+    public void Scrolling_back_goes_no_further_than_the_history()
+    {
+        const int rows = 2, columns = 10, written = 4, tooFar = 50;
+        var model = Model(rows, columns);
+        var lines = Enumerable.Range(0, written).Select(i => $"row{i}").ToArray();
+        Write(model, string.Join("\r\n", lines));
+
+        var copy = Model(rows, columns, NoHistory);
+        Write(copy, model.FormattedBack(tooFar));
+
+        Assert.Equal(lines[0], copy.LineText(0));
+    }
+
+    [Fact]
+    public void A_selection_is_drawn_inverted_and_its_text_is_what_it_covers()
+    {
+        const int rows = 2, columns = 12, from = 2, to = 5;
+        const string top = "first line", bottom = "second line";
+        var model = Model(rows, columns);
+        Write(model, top + "\r\n" + bottom);
+        var selection = new TextSelection(new CellPosition(0, from), new CellPosition(1, to), IsBlock: false);
+
+        var copy = Model(rows, columns, NoHistory);
+        Write(copy, model.FormattedBack(0, selection));
+
+        Assert.Equal(top, copy.LineText(0));
+        Assert.False(copy.Cell(0, from - 1).Inverse);
+        Assert.True(copy.Cell(0, from).Inverse);
+        Assert.True(copy.Cell(1, to).Inverse);
+        Assert.False(copy.Cell(1, to + 1).Inverse);
+        Assert.Equal(top[from..] + "\r\n" + bottom[..(to + 1)], model.TextOf(0, selection, "\r\n"));
+    }
 }

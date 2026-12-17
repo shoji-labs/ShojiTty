@@ -264,6 +264,82 @@ public class RelayedProgramTests
         Assert.Equal((columns, rows), await app.Ui.InvokeAsync(() => (program.Columns, program.Rows)));
     }
 
+    [Fact]
+    public async Task A_program_kept_here_is_drawn_from_its_own_screen_not_the_hosts()
+    {
+        const string hosts = "the-hosts-copy", written = "written-by-the-program";
+        const int historyLimit = 100;
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay { ScreenText = hosts };
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows, historyLimit));
+        program.Output(Encoding.UTF8.GetBytes(written));
+        await app.Ui.InvokeAsync(() => { }); // followed before the pane is shown
+        var output = new RecordingOutput();
+
+        await ShowAsync(app, program, output);
+
+        await UntilAsync(() => output.Text.Contains(written, StringComparison.Ordinal));
+        Assert.DoesNotContain(hosts, output.Text, StringComparison.Ordinal);
+        Assert.Equal(written, await app.Ui.InvokeAsync(() => program.Model!.LineText(0)));
+    }
+
+    [Fact]
+    public async Task The_wheel_scrolls_back_through_the_history_kept_here_and_shows_how_far()
+    {
+        const int historyLimit = 100, extraRows = 8;
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var (columns, rows) = (ProgramColumns - (2 * PaneFrame), ProgramRows - (2 * PaneFrame)); // the pane's inside
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, columns, rows, historyLimit));
+        var lines = Enumerable.Range(0, rows + extraRows).Select(i => $"kept-line-{i:D2}").ToArray();
+        program.Output(Encoding.UTF8.GetBytes(string.Join("\r\n", lines)));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+        var notch = program.WheelRows;
+
+        input.Type(Wheel(up: true));
+
+        var position = $"[{notch}/{extraRows}]";
+        await UntilAsync(() => output.Text.Contains(position, StringComparison.Ordinal));
+        Assert.Contains(lines[extraRows - notch], output.Text, StringComparison.Ordinal); // a row that was off the screen
+    }
+
+    [Fact]
+    public async Task A_left_drag_selects_the_text_kept_here_and_copies_it_when_let_go()
+    {
+        const int historyLimit = 100, dragColumns = 6;
+        const string written = "0123456789abcdefghij";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows, historyLimit) { MouseSelection = true });
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+        program.Output(Encoding.UTF8.GetBytes(string.Join("\r\n", Enumerable.Repeat(written, ProgramRows)))); // whichever row the drag is on
+        await app.Ui.InvokeAsync(() => { });
+
+        input.Type(LeftButton(InsidePane, InsidePane));
+        input.Type(LeftButton(InsidePane, InsidePane + dragColumns, dragged: true));
+        input.Type(LeftButton(InsidePane, InsidePane + dragColumns, released: true));
+
+        var firstColumn = InsidePane - 1 - PaneFrame; // 1-based, inside the pane's frame
+        var selected = written[firstColumn..(firstColumn + dragColumns + 1)];
+        var onTheClipboard = Convert.ToBase64String(Encoding.UTF8.GetBytes(selected));
+        await UntilAsync(() => output.Text.Contains(onTheClipboard, StringComparison.Ordinal));
+        Assert.DoesNotContain("\u001b[<", relay.Written, StringComparison.Ordinal); // the program heard nothing of it
+    }
+
+    [Fact]
+    public async Task A_new_size_reaches_the_screen_kept_here()
+    {
+        const int historyLimit = 100, columns = 60, rows = 20;
+        using var app = new HeadlessApplication();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, new RecordingRelay(), ProgramColumns, ProgramRows, historyLimit));
+
+        await app.Ui.InvokeAsync(() => program.Resize(columns, rows));
+
+        Assert.Equal((rows, columns), await app.Ui.InvokeAsync(() => (program.Model!.Rows, program.Model.Columns)));
+    }
+
     // A terminal attached to the application, with one focused pane the program's size showing it.
     private static async Task ShowAsync(HeadlessApplication app, RelayedProgram program, RecordingOutput output, TypedInput? input = null)
     {
@@ -384,6 +460,9 @@ public class RelayedProgramTests
     private static string Wheel(bool up) => $"\u001b[<{(up ? WheelUpButton : WheelDownButton)};{InsidePane};{InsidePane}M";
 
     private const int WheelUpButton = 64, WheelDownButton = 65;
+
+    /// <summary>The cells the pane's frame takes on each side.</summary>
+    private const int PaneFrame = 1;
 
     /// <summary>A row and a column (1-based) past the pane's frame.</summary>
     private const int InsidePane = 5;
