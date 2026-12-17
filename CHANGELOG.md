@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/shoji-labs/ShojiTty/compare/v0.15.0...v0.15.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* Esc works from a relayed terminal without waiting for the next key ([#62](https://github.com/shoji-labs/ShojiTty/issues/62)) ([74c46ac](https://github.com/shoji-labs/ShojiTty/commit/74c46ac1407c7b7a5df8a32d4994b76ad0e74076))
+
 ## [0.15.0](https://github.com/shoji-labs/ShojiTty/compare/v0.14.1...v0.15.0) (2026-12-17)
 
 
