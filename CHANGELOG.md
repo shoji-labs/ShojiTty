@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/shoji-labs/ShojiTty/compare/v0.14.0...v0.14.1) (2026-12-17)
+
+
+### Performance Improvements
+
+* draw a burst of output once a frame instead of line by line ([#58](https://github.com/shoji-labs/ShojiTty/issues/58)) ([6b1c3d4](https://github.com/shoji-labs/ShojiTty/commit/6b1c3d450f1bf002ae0853f1527d016f745c45db))
+
 ## [0.14.0](https://github.com/shoji-labs/ShojiTty/compare/v0.13.0...v0.14.0) (2026-12-17)
 
 
