@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/shoji-labs/ShojiTty/compare/v0.19.0...v0.20.0) (2026-12-17)
+
+
+### Features
+
+* **hosting:** tell the host what a pane copies and paste text back ([#72](https://github.com/shoji-labs/ShojiTty/issues/72)) ([30ab45f](https://github.com/shoji-labs/ShojiTty/commit/30ab45fd063397435f27f137eefba67c3625199c))
+
 ## [0.19.0](https://github.com/shoji-labs/ShojiTty/compare/v0.18.0...v0.19.0) (2026-12-17)
 
 
