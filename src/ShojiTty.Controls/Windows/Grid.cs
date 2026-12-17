@@ -159,6 +159,8 @@ public sealed class ColumnDefinitionCollection : List<ColumnDefinition>
 /// <item>Two tracks in use are divided by a one-cell border the mouse drags
 /// (WinUI needs a GridSplitter). A row whose children are all windows uses
 /// their title bars as that border, and spends no row on a line.</item>
+/// <item>Without <see cref="ShowBorders"/>, the tracks touch: no line, nothing
+/// to drag (a status line under the content, as tmux draws it).</item>
 /// <item>When no track is <c>*</c>, the last one in use takes what is left,
 /// so the screen has no hole.</item>
 /// </list>
@@ -187,6 +189,13 @@ public sealed class Grid : Element
 
     /// <summary>The columns, left to right; none means one <c>*</c> column.</summary>
     public ColumnDefinitionCollection ColumnDefinitions { get; set; } = [];
+
+    /// <summary>
+    /// Whether two tracks in use are divided by a one-cell border the mouse
+    /// drags; true by default. Without, they touch and only the definitions
+    /// size them.
+    /// </summary>
+    public bool ShowBorders { get; set; } = true;
 
     /// <summary>The smallest a track can be made by dragging its border.</summary>
     public int MinimumSize { get; set; } = 3;
@@ -305,7 +314,7 @@ public sealed class Grid : Element
 
         // A row of windows below another: their title bars are the border.
         var titleBars = active.Skip(1).Select(i => rows && shown.Where(c => Track(c) == i).All(c => c is Window)).ToList();
-        var space = Math.Max(0, total - titleBars.Count(t => !t));
+        var space = ShowBorders ? Math.Max(0, total - titleBars.Count(t => !t)) : total;
 
         var stars = active.Where(i => tracks[i].Length.IsStar).ToList();
         foreach (var i in active.Where(i => !tracks[i].Length.IsStar))
@@ -361,7 +370,7 @@ public sealed class Grid : Element
             sizes[i] = Math.Max(0, Math.Min(sizes[i], total - position));
             starts[i] = position;
             position += sizes[i];
-            if (k < active.Count - 1)
+            if (ShowBorders && k < active.Count - 1)
             {
                 var titleBar = titleBars[k];
                 _borders.Add((rows, position, i, active[k + 1], titleBar));

@@ -149,6 +149,30 @@ public class GridTests
     }
 
     [Fact]
+    public void Without_borders_the_tracks_touch_and_nothing_drags()
+    {
+        const int statusRows = 1;
+        var grid = new Grid { RowDefinitions = $"*,{statusRows}", ShowBorders = false };
+        var panes = grid.Add(new Element(), 0, 0);
+        var status = grid.Add(new Element(), 1, 0);
+        var (screen, _) = NewGrid(grid);
+        var statusRow = Rows - statusRows;
+        const int column = Columns / 2;
+
+        Assert.Equal(statusRow, panes.Bounds.Height); // no row spent on a line
+        Assert.Equal(statusRow, status.Bounds.Row);
+        Assert.Equal(statusRows, status.Bounds.Height);
+
+        screen.Dispatch(new MouseInput(MouseAction.Press, MouseButton.Left, statusRow, column));
+        screen.Dispatch(new MouseInput(MouseAction.Move, MouseButton.Left, statusRow - 1, column));
+        screen.Dispatch(new MouseInput(MouseAction.Release, MouseButton.Left, statusRow - 1, column));
+        screen.UpdateLayout();
+
+        Assert.Equal(statusRows, status.Bounds.Height);
+        Assert.Equal(new GridLength(statusRows), grid.RowDefinitions[1].Height);
+    }
+
+    [Fact]
     public void Dragging_a_border_resizes_the_fixed_track_and_the_star_one_takes_the_rest()
     {
         const int infoColumns = 22, moved = 5;
