@@ -169,7 +169,7 @@ public sealed class RelayedProgram
     /// <summary>
     /// Text was copied from a pane showing the program, by a mouse selection
     /// or in copy mode, on the UI thread: a host keeps it as tmux keeps its
-    /// paste buffers, to <see cref="Paste"/> later.
+    /// paste buffers, to <see cref="Paste(string)"/> later.
     /// </summary>
     public event EventHandler<string>? Copied;
 
@@ -256,6 +256,23 @@ public sealed class RelayedProgram
 
         showing.Paste(text);
         return true;
+    }
+
+    /// <summary>
+    /// Pastes <paramref name="text"/> into the program, shown or not: bracketed
+    /// when the program asked for it, as a pane showing it would paste
+    /// (tmux's paste-buffer for a pane no client shows).
+    /// </summary>
+    public void Paste(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _ui.VerifyAccess();
+        var program = new ArrayBufferWriter<byte>();
+        _follower.Paste(text, program);
+        if (program.WrittenCount > 0)
+        {
+            _relay.Write(program.WrittenSpan);
+        }
     }
 
     /// <summary>Whether the pane of <paramref name="view"/> showing the program is in copy mode.</summary>

@@ -512,6 +512,21 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task A_paste_reaches_a_program_no_view_shows_bracketed_as_it_asked()
+    {
+        const string bracketedPasteOn = "\u001b[?2004h", pasteStart = "\u001b[200~", pasted = "pasted-text";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows));
+        program.Output(Encoding.UTF8.GetBytes(bracketedPasteOn));
+
+        await app.Ui.InvokeAsync(() => program.Paste(pasted));
+
+        await UntilAsync(() => relay.Written.Contains(pasted, StringComparison.Ordinal));
+        Assert.Contains(pasteStart + pasted, relay.Written, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_the_history_kept_here_there_is_no_copy_mode()
     {
         using var app = new HeadlessApplication();
