@@ -7,7 +7,7 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Deterministic>true</Deterministic>
     <!-- Bumped by release-please (generic updater): keep the marker on this line. -->
-    <Version>0.19.0</Version> <!-- x-release-please-version -->
+    <Version>0.20.0</Version> <!-- x-release-please-version -->
     <Authors>ShojiLabs</Authors>
     <Copyright>Copyright (C) 2026 Shoji Labs</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
