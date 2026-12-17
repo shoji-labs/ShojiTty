@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/shoji-labs/ShojiTty/compare/v0.13.0...v0.14.0) (2026-12-17)
+
+
+### Features
+
+* ConsoleRelay relays over a host's own transport, with a multiplexer client's options ([#56](https://github.com/shoji-labs/ShojiTty/issues/56)) ([1e435dd](https://github.com/shoji-labs/ShojiTty/commit/1e435ddfd450a87cd8d99470a2d289a966896de7))
+
 ## [0.13.0](https://github.com/shoji-labs/ShojiTty/compare/v0.12.0...v0.13.0) (2026-12-17)
 
 
