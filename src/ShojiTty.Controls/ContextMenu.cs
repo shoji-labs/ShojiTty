@@ -25,6 +25,16 @@ public sealed record MenuItem(string Label, Action? Invoke = null)
     /// <summary>A job's progress (0 to 100) at the right of the item, as a <see cref="ProgressBar"/>, instead of a <see cref="Detail"/>; or null.</summary>
     public int? Progress { get; init; }
 
+    /// <summary>
+    /// The entries this one stands for (the keys of a group of commands),
+    /// shown under it, indented, when it is expanded: choosing it, or Right,
+    /// expands it; choosing it again, or Left, folds it. Null for none.
+    /// </summary>
+    public IReadOnlyList<MenuItem>? Children { get; init; }
+
+    /// <summary>Whether it has entries to expand.</summary>
+    public bool HasChildren => Children is { Count: > 0 };
+
     /// <summary>Whether this is a separator line.</summary>
     public bool IsSeparator => Label.Length == 0;
 
@@ -44,6 +54,9 @@ public sealed record ContextMenuColors
     /// <summary>Items that cannot be chosen.</summary>
     public Style Disabled { get; init; } = Style.Colors(Color.BrightBlack, Color.Black);
 
+    /// <summary>The key marked in a label (<c>&amp;Copy</c>, <c>{F1} Help</c>), when the menu's labels mark keys.</summary>
+    public Style Key { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
     /// <summary>The dark scheme (the selection is the tree's highlight bar).</summary>
     public static ContextMenuColors Default { get; } = new();
 
@@ -51,7 +64,7 @@ public sealed record ContextMenuColors
     public static ContextMenuColors From(Theme theme)
     {
         ArgumentNullException.ThrowIfNull(theme);
-        return new() { Normal = theme.Menu, Selected = theme.Bar, Disabled = theme.MenuDisabled };
+        return new() { Normal = theme.Menu, Selected = theme.Bar, Disabled = theme.MenuDisabled, Key = theme.Menu with { Foreground = theme.Value.Foreground } };
     }
 }
 
@@ -60,9 +73,21 @@ public sealed record ContextMenuColors
 /// the keyboard focus while open. Up/Down (arrows or gamepad) select, Enter
 /// (Accept) or an item's key chooses, Esc (Back) closes, a click chooses, and
 /// a click or wheel anywhere else closes it. Focus returns to where it was.
+/// An entry with <see cref="MenuItem.Children"/> expands in place, on demand.
 /// </summary>
 public sealed class ContextMenu : Element
 {
+    // How far an expanded entry's own entries are indented.
+    private const int ChildIndent = 2;
+
+    // The marker after an entry that expands, and the room it takes.
+    private const string Folded = "▸";
+    private const string Unfolded = "▾";
+    private const int MarkerRoom = 2;
+
+    private readonly IReadOnlyList<MenuItem> _entries;
+    private readonly HashSet<MenuItem> _expanded = new(ReferenceEqualityComparer.Instance);
+    private readonly List<(MenuItem Item, int Depth)> _rows = [];
     private Element? _previousFocus;
     private Screen? _shownOn;
 
@@ -70,7 +95,8 @@ public sealed class ContextMenu : Element
     public ContextMenu(IReadOnlyList<MenuItem> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        Items = items;
+        _entries = items;
+        ListRows();
         IsFocusable = true;
         ZIndex = int.MaxValue;
         Selected = Step(-1, +1);
@@ -79,8 +105,8 @@ public sealed class ContextMenu : Element
         Click += OnClick;
     }
 
-    /// <summary>The entries.</summary>
-    public IReadOnlyList<MenuItem> Items { get; }
+    /// <summary>The entries shown: the menu's, each expanded one followed by its own.</summary>
+    public IReadOnlyList<MenuItem> Items => _rows.Select(row => row.Item).ToList();
 
     /// <summary>The selected entry's index, or -1 when none can be chosen.</summary>
     public int Selected { get; private set; }
@@ -89,6 +115,14 @@ public sealed class ContextMenu : Element
     public ContextMenuColors Colors { get => _colors ?? ContextMenuColors.From(Theme); set => _colors = value; }
 
     private ContextMenuColors? _colors;
+
+    /// <summary>
+    /// Whether labels mark their keys as a command menu's do (VTree's):
+    /// <c>&amp;Copy</c> shows Copy, its C in the key colour, and is chosen by
+    /// c; <c>{F1} Help</c> shows the longer key in the key colour. Off, a
+    /// label is shown as written.
+    /// </summary>
+    public bool LabelsMarkKeys { get; init; }
 
     /// <summary>Whether it is on a screen.</summary>
     public bool IsOpen => _shownOn is not null;
@@ -99,14 +133,93 @@ public sealed class ContextMenu : Element
     /// <summary>Raised when the selection moved (a preview of what the item would do, such as a theme's colours).</summary>
     public event EventHandler? SelectionChanged;
 
-    /// <summary>Width and height including the frame.</summary>
+    /// <summary>
+    /// Width and height including the frame. The width is that of every
+    /// entry expanded, so it stays as entries expand and fold.
+    /// </summary>
     public (int Height, int Width) Measure()
     {
-        var label = Items.Count == 0 ? 0 : Items.Max(i => TextCells.Width(i.Label));
-        var key = Items.Any(i => i.Key is not null) ? 2 : 0;
-        var light = Items.Any(i => i.Light is not null) ? 2 : 0;
-        var detail = Items.Count == 0 ? 0 : Items.Max(i => i.Progress is not null ? ProgressBar.Width + 2 : i.Detail is { } d ? TextCells.Width(d) + 2 : 0);
-        return (Items.Count + 2, light + label + detail + key + 4);
+        var all = Every(_entries, 0).ToList();
+        var label = all.Count == 0 ? 0 : all.Max(row => TextCells.Width(Shown(row.Item)) + (row.Depth * ChildIndent));
+        var key = all.Any(row => row.Item.Key is not null) ? 2 : 0;
+        var light = all.Any(row => row.Item.Light is not null) ? 2 : 0;
+        var marker = all.Any(row => row.Item.HasChildren) ? MarkerRoom : 0;
+        var detail = all.Count == 0 ? 0 : all.Max(row => row.Item.Progress is not null ? ProgressBar.Width + 2 : row.Item.Detail is { } d ? TextCells.Width(d) + 2 : 0);
+        return (_rows.Count + 2, light + label + detail + key + marker + 4);
+    }
+
+    /// <summary>Whether the entry shown at <paramref name="index"/> is expanded.</summary>
+    public bool IsExpanded(int index) => index >= 0 && index < _rows.Count && _expanded.Contains(_rows[index].Item);
+
+    /// <summary>Shows or hides the entries of the one shown at <paramref name="index"/>; the menu grows or shrinks to fit them.</summary>
+    public void Expand(int index, bool expanded)
+    {
+        if (index < 0 || index >= _rows.Count || !_rows[index].Item.HasChildren || IsExpanded(index) == expanded)
+        {
+            return;
+        }
+
+        var item = _rows[index].Item;
+        if (expanded)
+        {
+            _expanded.Add(item);
+        }
+        else
+        {
+            _expanded.Remove(item);
+        }
+
+        ListRows();
+        Selected = _rows.FindIndex(row => ReferenceEquals(row.Item, item));
+        if (_shownOn is { } screen)
+        {
+            Place(screen, Bounds.Row, Bounds.Column);
+        }
+    }
+
+    // Every entry and, under it, its own, however deep.
+    private static IEnumerable<(MenuItem Item, int Depth)> Every(IReadOnlyList<MenuItem> entries, int depth)
+    {
+        foreach (var entry in entries)
+        {
+            yield return (entry, depth);
+            if (entry.Children is { } children)
+            {
+                foreach (var child in Every(children, depth + 1))
+                {
+                    yield return child;
+                }
+            }
+        }
+    }
+
+    // The rows shown: each entry, and under an expanded one its own.
+    private void ListRows()
+    {
+        _rows.Clear();
+        Add(_entries, 0);
+
+        void Add(IReadOnlyList<MenuItem> entries, int depth)
+        {
+            foreach (var entry in entries)
+            {
+                _rows.Add((entry, depth));
+                if (entry.Children is { } children && _expanded.Contains(entry))
+                {
+                    Add(children, depth + 1);
+                }
+            }
+        }
+    }
+
+    // Its corner at (row, column), moved up or left to fit the screen.
+    private void Place(Screen screen, int row, int column)
+    {
+        var (height, width) = Measure();
+        var area = screen.Bounds;
+        var top = row + height <= area.Height ? row : Math.Max(0, row - height + 1);
+        var left = column + width <= area.Width ? column : Math.Max(0, area.Width - width);
+        Bounds = new Rect(top, left, Math.Min(height, area.Height), Math.Min(width, area.Width));
     }
 
     /// <summary>
@@ -116,11 +229,7 @@ public sealed class ContextMenu : Element
     public void Show(Screen screen, int row, int column)
     {
         ArgumentNullException.ThrowIfNull(screen);
-        var (height, width) = Measure();
-        var area = screen.Bounds;
-        var top = row + height <= area.Height ? row : Math.Max(0, row - height + 1);
-        var left = column + width <= area.Width ? column : Math.Max(0, area.Width - width);
-        Bounds = new Rect(top, left, Math.Min(height, area.Height), Math.Min(width, area.Width));
+        Place(screen, row, column);
         _previousFocus = screen.Focus.Focused;
         _shownOn = screen;
         screen.Add(this);
@@ -149,11 +258,20 @@ public sealed class ContextMenu : Element
         Closed?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Closes, then runs the item at <paramref name="index"/> if it can be chosen.</summary>
+    /// <summary>
+    /// Closes, then runs the item shown at <paramref name="index"/> if it can
+    /// be chosen; an item with entries of its own expands or folds instead.
+    /// </summary>
     public void Choose(int index)
     {
-        if (index < 0 || index >= Items.Count || Items[index] is not { IsSeparator: false, IsEnabled: true } item)
+        if (index < 0 || index >= _rows.Count || _rows[index].Item is not { IsSeparator: false, IsEnabled: true } item)
         {
+            return;
+        }
+
+        if (item.HasChildren)
+        {
+            Expand(index, !IsExpanded(index));
             return;
         }
 
@@ -168,10 +286,13 @@ public sealed class ContextMenu : Element
         canvas.Clear(Colors.Normal);
         canvas.Write(0, 0, "┌" + new string('─', width - 2) + "┐", Colors.Normal);
         canvas.Write(canvas.Height - 1, 0, "└" + new string('─', width - 2) + "┘", Colors.Normal);
-        for (var i = 0; i < Items.Count && i + 1 < canvas.Height - 1; i++)
+        var anyLight = _rows.Any(x => x.Item.Light is not null);
+        var keyRoom = _rows.Any(x => x.Item.Key is not null) ? 2 : 0;
+        var markerRoom = Every(_entries, 0).Any(x => x.Item.HasChildren) ? MarkerRoom : 0;
+        for (var i = 0; i < _rows.Count && i + 1 < canvas.Height - 1; i++)
         {
             var row = i + 1;
-            var item = Items[i];
+            var (item, depth) = _rows[i];
             if (item.IsSeparator)
             {
                 canvas.Write(row, 0, "├" + new string('─', width - 2) + "┤", Colors.Normal);
@@ -181,26 +302,31 @@ public sealed class ContextMenu : Element
             var style = i == Selected ? Colors.Selected : item.IsEnabled ? Colors.Normal : Colors.Disabled;
             canvas.Write(row, 0, "│", Colors.Normal);
             canvas.Fill(new Rect(row, 1, 1, width - 2), ' ', style);
-            var labelColumn = 2;
-            if (Items.Any(x => x.Light is not null))
+            var labelColumn = 2 + (depth * ChildIndent);
+            if (anyLight)
             {
                 if (item.Light is { } light)
                 {
-                    canvas.Write(row, 2, "●", style with { Foreground = light });
+                    canvas.Write(row, labelColumn, "●", style with { Foreground = light });
                 }
 
-                labelColumn = 4;
+                labelColumn += 2;
             }
 
-            canvas.Write(row, labelColumn, item.Label, style);
-            var keyRoom = Items.Any(x => x.Key is not null) ? 2 : 0;
+            WriteLabel(canvas, row, labelColumn, item, style, selected: i == Selected);
+            var rightRoom = keyRoom + markerRoom;
             if (item.Progress is { } progress)
             {
-                ProgressBar.Draw(canvas, row, width - 2 - keyRoom - ProgressBar.Width, progress, style);
+                ProgressBar.Draw(canvas, row, width - 2 - rightRoom - ProgressBar.Width, progress, style);
             }
             else if (item.Detail is { } detail)
             {
-                canvas.Write(row, width - 2 - keyRoom - TextCells.Width(detail), detail, style);
+                canvas.Write(row, width - 2 - rightRoom - TextCells.Width(detail), detail, style);
+            }
+
+            if (item.HasChildren)
+            {
+                canvas.Write(row, width - 2 - keyRoom - 1, _expanded.Contains(item) ? Unfolded : Folded, style);
             }
 
             if (item.Key is { } key)
@@ -212,13 +338,46 @@ public sealed class ContextMenu : Element
         }
     }
 
+    // The label as shown: without its key marks when labels mark keys.
+    private string Shown(MenuItem item) =>
+        LabelsMarkKeys ? string.Concat(RoutedCommand.LabelRuns(item.Label).Select(run => run.Text)) : item.Label;
+
+    // The key that chooses the item: its own, or the one its label marks with &.
+    private char? KeyOf(MenuItem item)
+    {
+        if (item.Key is { } key || !LabelsMarkKeys)
+        {
+            return item.Key;
+        }
+
+        var mark = item.Label.IndexOf('&', StringComparison.Ordinal);
+        return mark >= 0 && mark + 1 < item.Label.Length ? item.Label[mark + 1] : null;
+    }
+
+    private void WriteLabel(Canvas canvas, int row, int column, MenuItem item, Style style, bool selected)
+    {
+        if (!LabelsMarkKeys)
+        {
+            canvas.Write(row, column, item.Label, style);
+            return;
+        }
+
+        var keyStyle = selected || !item.IsEnabled ? style : style with { Foreground = Colors.Key.Foreground };
+        foreach (var (text, isKey) in RoutedCommand.LabelRuns(item.Label))
+        {
+            canvas.Write(row, column, text, isKey ? keyStyle : style);
+            column += TextCells.Width(text);
+        }
+    }
+
     // The next choosable index from 'from' in 'direction' (wrapping), or -1.
     private int Step(int from, int direction)
     {
-        for (var n = 1; n <= Items.Count; n++)
+        var count = _rows.Count;
+        for (var n = 1; n <= count; n++)
         {
-            var i = ((from + (direction * n)) % Items.Count + Items.Count) % Items.Count;
-            if (Items[i] is { IsSeparator: false, IsEnabled: true })
+            var i = ((from + (direction * n)) % count + count) % count;
+            if (_rows[i].Item is { IsSeparator: false, IsEnabled: true })
             {
                 return i;
             }
@@ -230,7 +389,7 @@ public sealed class ContextMenu : Element
     /// <summary>Selects the item at <paramref name="index"/> (one that can be chosen; anything else is ignored).</summary>
     public void Select(int index)
     {
-        if (index != Selected && index >= 0 && index < Items.Count && CanSelect(Items[index]))
+        if (index != Selected && index >= 0 && index < _rows.Count && CanSelect(_rows[index].Item))
         {
             Selected = index;
             SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -246,6 +405,12 @@ public sealed class ContextMenu : Element
                 break;
             case NavigationAction.Down:
                 Select(Step(Selected, +1));
+                break;
+            case NavigationAction.Right:
+                Expand(Selected, true);
+                break;
+            case NavigationAction.Left:
+                FoldAround(Selected);
                 break;
             case NavigationAction.Accept:
                 Choose(Selected);
@@ -277,20 +442,45 @@ public sealed class ContextMenu : Element
         }
     }
 
+    // Left: an expanded entry folds; an entry of one folds that one, which is selected.
+    private void FoldAround(int index)
+    {
+        if (IsExpanded(index))
+        {
+            Expand(index, false);
+            return;
+        }
+
+        if (index < 0 || index >= _rows.Count || _rows[index].Depth == 0)
+        {
+            return;
+        }
+
+        var depth = _rows[index].Depth;
+        var parent = index - 1;
+        while (parent >= 0 && _rows[parent].Depth >= depth)
+        {
+            parent--;
+        }
+
+        Expand(parent, false);
+    }
+
     // The item whose key is the letter, or null.
     private int? ItemWithKey(char letter)
     {
-        var index = Items.ToList().FindIndex(item => item.Key is { } key && SameLetter(key, letter));
+        var index = _rows.FindIndex(row => KeyOf(row.Item) is { } key && SameLetter(key, letter));
         return index >= 0 ? index : null;
     }
 
     // After the selection, round to the start: the next item without a key of its own whose label starts with the letter.
     private int? NextStartingWith(char letter)
     {
-        for (var step = 1; step <= Items.Count; step++)
+        var count = _rows.Count;
+        for (var step = 1; step <= count; step++)
         {
-            var index = (Selected + step + Items.Count) % Items.Count;
-            if (CanSelect(Items[index]) && Items[index].Key is null && StartsWith(Items[index].Label, letter))
+            var index = (Selected + step + count) % count;
+            if (CanSelect(_rows[index].Item) && KeyOf(_rows[index].Item) is null && StartsWith(Shown(_rows[index].Item), letter))
             {
                 return index;
             }

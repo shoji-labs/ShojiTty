@@ -121,4 +121,63 @@ public class ContextMenuTests
         Assert.Equal(first, menu.Items[menu.Selected].Label);
         Assert.Equal(3, moves);
         Assert.Empty(_chosen); // selecting is not choosing
-    }}
+    }
+
+    [Fact]
+    public void An_entry_with_entries_of_its_own_expands_in_place_and_folds_again()
+    {
+        const string group = "Layouts", first = "Even", second = "Tiled", after = "Close";
+        const int groupRow = 0, firstChild = 1, rowsFolded = 2, frameRows = 2;
+        var menu = new ContextMenu(
+        [
+            new(group) { Children = [new(first, () => _chosen.Add(first)), new(second, () => _chosen.Add(second))] },
+            new(after, () => _chosen.Add(after)),
+        ]);
+        menu.Show(_screen, 2, 3);
+        var foldedHeight = menu.Bounds.Height;
+
+        _screen.Dispatch(Key(KeyCode.Enter));            // choosing the group expands it
+
+        Assert.True(menu.IsOpen);
+        Assert.True(menu.IsExpanded(groupRow));
+        Assert.Equal([group, first, second, after], menu.Items.Select(item => item.Label));
+        Assert.Equal(foldedHeight + 2, menu.Bounds.Height);
+        var surface = new Surface(20, 40);
+        _screen.Render(surface);
+        var labelColumn = menu.Bounds.Column + 2;
+        var childIndent = 2;
+        Assert.Equal(first, surface.RowText(menu.Bounds.Row + 1 + firstChild)[(labelColumn + childIndent)..(labelColumn + childIndent + first.Length)]);
+        Assert.Contains("▾", surface.RowText(menu.Bounds.Row + 1 + groupRow));
+
+        _screen.Dispatch(Key(KeyCode.Down));
+        _screen.Dispatch(Key(KeyCode.Left));             // Left on an entry of the group folds the group
+
+        Assert.False(menu.IsExpanded(groupRow));
+        Assert.Equal(rowsFolded + frameRows, menu.Bounds.Height);
+        Assert.Equal(groupRow, menu.Selected);
+        _screen.Dispatch(Key(KeyCode.Right));
+        _screen.Dispatch(Key(KeyCode.Down));
+        _screen.Dispatch(Key(KeyCode.Enter));
+        Assert.Equal([first], _chosen);
+    }
+
+    [Fact]
+    public void Labels_that_mark_keys_show_the_key_in_its_colour_and_are_chosen_by_it()
+    {
+        const string marked = "&Create window", shown = "Create window", braced = "{Space} Next layout";
+        var menu = new ContextMenu([new(marked, () => _chosen.Add(shown)), new(braced, () => _chosen.Add(braced))]) { LabelsMarkKeys = true };
+        menu.Show(_screen, 2, 3);
+        menu.Select(1);
+        var surface = new Surface(20, 40);
+        _screen.Render(surface);
+        var labelRow = menu.Bounds.Row + 1;
+        var labelColumn = menu.Bounds.Column + 2;
+
+        Assert.Equal(shown, surface.RowText(labelRow)[labelColumn..(labelColumn + shown.Length)]);
+        Assert.Equal(menu.Colors.Key.Foreground, surface.StyleAt(labelRow, labelColumn).Foreground);
+        Assert.Equal(menu.Colors.Normal.Foreground, surface.StyleAt(labelRow, labelColumn + 1).Foreground);
+
+        _screen.Dispatch(new KeyInput(KeyCode.Character, 'c'));
+        Assert.Equal([shown], _chosen);
+    }
+}
