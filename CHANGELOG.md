@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/shoji-labs/ShojiTty/compare/v0.14.1...v0.15.0) (2026-12-17)
+
+
+### Features
+
+* context menu entries that expand on demand, and labels that mark their keys ([#60](https://github.com/shoji-labs/ShojiTty/issues/60)) ([bbf244f](https://github.com/shoji-labs/ShojiTty/commit/bbf244f3e514c64cd7ba3bd4181db14debb20681))
+
 ## [0.14.1](https://github.com/shoji-labs/ShojiTty/compare/v0.14.0...v0.14.1) (2026-12-17)
 
 
