@@ -485,6 +485,33 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task What_copy_mode_copies_is_told_to_the_host_and_pastes_back_into_the_program()
+    {
+        const int historyLimit = 100;
+        const string shown = "buffer-text", lineStart = "0", select = "v", lineEnd = "$", copy = "y";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var (columns, rows) = (ProgramColumns - (2 * PaneFrame), ProgramRows - (2 * PaneFrame));
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, columns, rows, historyLimit));
+        program.Output(Encoding.UTF8.GetBytes(shown));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        var view = await ShowAsync(app, program, output, input);
+        string? copied = null;
+        await app.Ui.InvokeAsync(() => program.Copied += (_, text) => copied = text);
+
+        Assert.True(await app.Ui.InvokeAsync(() => program.CopyMode(view)));
+        foreach (var key in new[] { lineStart, select, lineEnd, copy })
+        {
+            input.Type(key);
+        }
+
+        await UntilAsync(() => copied is not null);
+        Assert.Equal(shown, copied);
+        Assert.True(await app.Ui.InvokeAsync(() => program.Paste(view, copied!)));
+        await UntilAsync(() => relay.Written.Contains(shown, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Without_the_history_kept_here_there_is_no_copy_mode()
     {
         using var app = new HeadlessApplication();
