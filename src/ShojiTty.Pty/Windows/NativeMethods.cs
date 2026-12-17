@@ -126,6 +126,26 @@ internal static unsafe partial class NativeMethods
     public const uint EnableExtendedFlags = 0x0080;
     public const uint EnableVirtualTerminalInput = 0x0200;
     public const uint Utf8CodePage = 65001;
+    public const uint DisableNewlineAutoReturn = 0x0008;
+    public const uint UnicodeTextFormat = 13; // CF_UNICODETEXT: UTF-16, ending in a zero
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool OpenClipboard(nint owner);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    public static partial nint GetClipboardData(uint format);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool CloseClipboard();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    public static partial nint GlobalLock(nint memory);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GlobalUnlock(nint memory);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
