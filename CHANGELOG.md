@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/shoji-labs/ShojiTty/compare/v0.18.0...v0.19.0) (2026-12-17)
+
+
+### Features
+
+* **Hosting:** copy mode, the keyboard way to select and copy a pane's text ([#70](https://github.com/shoji-labs/ShojiTty/issues/70)) ([67bf158](https://github.com/shoji-labs/ShojiTty/commit/67bf158dc8bcd49d8bd8a0f51fae10cce12eca12))
+
 ## [0.18.0](https://github.com/shoji-labs/ShojiTty/compare/v0.17.0...v0.18.0) (2026-12-17)
 
 
