@@ -9,8 +9,11 @@ internal sealed class TerminalInput : ITerminalInputSink, IDisposable
 {
     private static readonly TimeSpan EscapeTimeout = TimeSpan.FromMilliseconds(30);
 
+    // The steps Environment.TickCount64 moves in, at most (Windows' timer tick).
+    private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(16);
+
     // When a sequence is left pending, how long after the input it is looked at again.
-    private static readonly TimeSpan PendingCheck = EscapeTimeout + TimeSpan.FromMilliseconds(10);
+    private static readonly TimeSpan PendingCheck = EscapeTimeout + ClockStep;
 
     private readonly VtInputParser _parser = new();
     private readonly Channel<InputEvent> _events = Channel.CreateUnbounded<InputEvent>(new UnboundedChannelOptions { SingleReader = false });
@@ -51,12 +54,23 @@ internal sealed class TerminalInput : ITerminalInputSink, IDisposable
     {
         lock (_lock)
         {
-            if (_parser.HasPending && Environment.TickCount64 - _lastInputTicks >= EscapeTimeout.TotalMilliseconds)
+            if (!_parser.HasPending)
             {
-                foreach (var item in _parser.Flush())
-                {
-                    Route(item);
-                }
+                return;
+            }
+
+            // The clock ticks in steps (16 ms on Windows): a check that came
+            // early looks again when the wait is over.
+            var quiet = TimeSpan.FromMilliseconds(Environment.TickCount64 - _lastInputTicks);
+            if (quiet < EscapeTimeout)
+            {
+                _pendingCheck.Change(EscapeTimeout - quiet + ClockStep, Timeout.InfiniteTimeSpan);
+                return;
+            }
+
+            foreach (var item in _parser.Flush())
+            {
+                Route(item);
             }
         }
     }
