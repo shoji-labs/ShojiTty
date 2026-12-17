@@ -1,3 +1,4 @@
+using System.Diagnostics;
 namespace ShojiTty.Terminal.Tests;
 
 /// <summary>Querying the terminal, verifying the model, repairing drift.</summary>
@@ -231,6 +232,26 @@ public class QueryTests
         Thread.Sleep(50);
         device.Input.Idle();
         Assert.True(terminal.TryReadInput(out var key));
+        Assert.Equal(new KeyInput(KeyCode.Escape), key);
+    }
+
+    // An input that delivers what is pushed to it, such as a relay's, never
+    // says it is idle: the lone ESC is the Escape key all the same.
+    [Fact]
+    public void A_lone_escape_becomes_the_Escape_key_with_no_word_from_the_input_that_it_is_quiet()
+    {
+        var longEnough = TimeSpan.FromSeconds(2);
+        var (terminal, device) = Create();
+        device.Input.Push(E);
+
+        var waited = Stopwatch.StartNew();
+        KeyInput? key = null;
+        while (waited.Elapsed < longEnough && key is null)
+        {
+            key = terminal.TryReadInput(out var read) ? read as KeyInput : null;
+            Thread.Sleep(10);
+        }
+
         Assert.Equal(new KeyInput(KeyCode.Escape), key);
     }
 }
