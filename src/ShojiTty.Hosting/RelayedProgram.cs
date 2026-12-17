@@ -167,6 +167,13 @@ public sealed class RelayedProgram
     public event EventHandler? Changed;
 
     /// <summary>
+    /// Text was copied from a pane showing the program, by a mouse selection
+    /// or in copy mode, on the UI thread: a host keeps it as tmux keeps its
+    /// paste buffers, to <see cref="Paste"/> later.
+    /// </summary>
+    public event EventHandler<string>? Copied;
+
+    /// <summary>
     /// The program wrote <paramref name="output"/>; from any thread. It is
     /// drawn wherever it is shown, in order: at once on the UI thread, so a
     /// host that updates its copy of the screen there keeps the two in step.
@@ -229,6 +236,26 @@ public sealed class RelayedProgram
         ArgumentNullException.ThrowIfNull(view);
         _ui.VerifyAccess();
         return _showings.FirstOrDefault(showing => showing.IsOn(view)) is { } showing && showing.StartCopying();
+    }
+
+    /// <summary>
+    /// Pastes <paramref name="text"/> into the program as the pane of
+    /// <paramref name="view"/> showing it would (bracketed when the program
+    /// asked for it), back at the bottom of the history; false when the
+    /// program is not shown on the view.
+    /// </summary>
+    public bool Paste(TerminalView view, string text)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ArgumentNullException.ThrowIfNull(text);
+        _ui.VerifyAccess();
+        if (_showings.FirstOrDefault(showing => showing.IsOn(view)) is not { } showing)
+        {
+            return false;
+        }
+
+        showing.Paste(text);
+        return true;
     }
 
     /// <summary>Whether the pane of <paramref name="view"/> showing the program is in copy mode.</summary>
@@ -752,8 +779,13 @@ public sealed class RelayedProgram
             Paste(clipboard.Text);
         }
 
-        private void Paste(string text)
+        public void Paste(string text)
         {
+            if (_copying)
+            {
+                StopCopying();
+            }
+
             Scroll(-_rowsBack);
             var program = new ArrayBufferWriter<byte>();
             _proxy.Paste(text, program);
@@ -807,11 +839,18 @@ public sealed class RelayedProgram
         // Copy on select, as Windows Terminal does; OSC 52 reaches the desktop over SSH too.
         private void Copy(string text)
         {
-            if (text.Length > 0 && Drawable)
+            if (text.Length == 0)
+            {
+                return;
+            }
+
+            if (Drawable)
             {
                 using var tx = _view.Terminal.BeginWrite();
                 tx.SetClipboard(text);
             }
+
+            _program.Copied?.Invoke(_program, text);
         }
 
         private void OnFocused(object? sender, EventArgs e) => FocusChanged(true);
