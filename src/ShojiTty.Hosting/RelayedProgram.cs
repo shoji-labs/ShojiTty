@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Buffers;
 using System.Text;
 using ShojiTty.Terminal;
@@ -239,6 +240,9 @@ public sealed class RelayedProgram
         private bool _pasting; // the terminal was asked for its clipboard, and has not answered
         private TextSelection? _selection; // what the drag has chosen so far
         private string _selectedText = string.Empty;
+        private bool _redrawQueued; // a burst is drawn from the kept screen, at most once a frame
+        private long _frameStarted; // when the frame output is counted in began (Stopwatch ticks)
+        private int _frameBytes; // output drawn as it came in this frame
 
         public Showing(RelayedProgram program, TerminalView view, TerminalPaneController controller)
         {
@@ -270,6 +274,35 @@ public sealed class RelayedProgram
                 return; // scrolled back or selecting: the pane keeps what it shows, and is drawn anew when it returns
             }
 
+            if (_redrawQueued)
+            {
+                return; // the redraw on its way draws this too
+            }
+
+            if (_program.Model is not null)
+            {
+                // Output is drawn as it comes up to a screenful a frame; what
+                // comes past that within the frame (a build log, a cat) is
+                // drawn from the kept screen as it ends up, at the frame's
+                // end, rather than every line that scrolls past, as tmux
+                // does. Less to send, and the terminal keeps up; a keystroke's
+                // echo or a full-screen program's redraw is drawn at once.
+                var now = Stopwatch.GetTimestamp();
+                var since = Stopwatch.GetElapsedTime(_frameStarted, now);
+                if (since >= BurstFrame)
+                {
+                    (_frameStarted, _frameBytes, since) = (now, 0, TimeSpan.Zero);
+                }
+
+                _frameBytes += chunk.Length;
+                if (_frameBytes > _proxy.Rows * _proxy.Columns)
+                {
+                    _redrawQueued = true;
+                    _ = Task.Delay(BurstFrame - since).ContinueWith(_ => _program._ui.Post(DrawBurst), TaskScheduler.Default);
+                    return;
+                }
+            }
+
             if (!Drawable)
             {
                 _proxy.Output(chunk, new ArrayBufferWriter<byte>(), new ArrayBufferWriter<byte>()); // followed, not shown
@@ -278,6 +311,20 @@ public sealed class RelayedProgram
 
             using var tx = _view.Terminal.BeginWrite();
             tx.WritePane(_proxy, chunk, new ArrayBufferWriter<byte>(), Pane.IsFocused);
+        }
+
+        // How often a burst is drawn: a frame of a 60 Hz display.
+        private static readonly TimeSpan BurstFrame = TimeSpan.FromSeconds(1.0 / 60);
+
+        // The frame after a burst: the pane as the burst left it.
+        private void DrawBurst()
+        {
+            _redrawQueued = false;
+            (_frameStarted, _frameBytes) = (Stopwatch.GetTimestamp(), 0);
+            if (!_closed && _rowsBack == 0 && _selection is null)
+            {
+                Redraw();
+            }
         }
 
         // The pane cleared and drawn from the host's copy of the screen (as it

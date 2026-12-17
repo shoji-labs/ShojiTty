@@ -284,6 +284,32 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task A_burst_kept_here_is_drawn_once_a_frame_not_line_by_line()
+    {
+        const int historyLimit = 1000, burstRows = 200;
+        const string echoed = "typed";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var (columns, rows) = (ProgramColumns - (2 * PaneFrame), ProgramRows - (2 * PaneFrame)); // the pane's inside
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, columns, rows, historyLimit));
+        var output = new RecordingOutput();
+        await ShowAsync(app, program, output);
+        var burst = Enumerable.Range(0, burstRows).Select(i => $"burst-{i:D3}").ToArray();
+
+        await app.Ui.InvokeAsync(() =>
+        {
+            program.Output(Encoding.UTF8.GetBytes(echoed + "\r\n")); // less than a screenful: drawn at once
+            program.Output(Encoding.UTF8.GetBytes(string.Join("\r\n", burst))); // past a screenful in the same frame
+        });
+
+        await UntilAsync(() => output.Text.Contains(burst[^1], StringComparison.Ordinal));
+        Assert.Contains(echoed, output.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(burst[0], output.Text, StringComparison.Ordinal); // scrolled past within the frame
+        const int echoedRows = 1;
+        Assert.Equal(echoedRows + burstRows - rows, await app.Ui.InvokeAsync(() => program.Model!.HistoryCount)); // and still kept
+    }
+
+    [Fact]
     public async Task The_wheel_scrolls_back_through_the_history_kept_here_and_shows_how_far()
     {
         const int historyLimit = 100, extraRows = 8;
