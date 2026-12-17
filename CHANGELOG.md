@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/shoji-labs/ShojiTty/compare/v0.21.0...v0.21.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **hosting:** a paste with no view returns its panes to the program ([#76](https://github.com/shoji-labs/ShojiTty/issues/76)) ([c8084d0](https://github.com/shoji-labs/ShojiTty/commit/c8084d081338c371411985332c1d9a31d75a715f))
+
 ## [0.21.0](https://github.com/shoji-labs/ShojiTty/compare/v0.20.0...v0.21.0) (2026-12-17)
 
 
