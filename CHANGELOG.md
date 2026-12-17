@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/shoji-labs/ShojiTty/compare/v0.17.0...v0.18.0) (2026-12-17)
+
+
+### Features
+
+* **Controls:** ContextMenu.ReturnFocus, where the focus goes when it closes ([#68](https://github.com/shoji-labs/ShojiTty/issues/68)) ([5f0c566](https://github.com/shoji-labs/ShojiTty/commit/5f0c5665568b1b14b5a0720b55dfdb4a2ffe58c5))
+
 ## [0.17.0](https://github.com/shoji-labs/ShojiTty/compare/v0.16.0...v0.17.0) (2026-12-17)
 
 
