@@ -153,6 +153,16 @@ public sealed class RelayedProgram
     /// </summary>
     public bool MouseSelection { get; set; }
 
+    /// <summary>
+    /// The host's entries of the menu a right click opens over a pane
+    /// showing the program (tmux's pane menu), labelled as a command
+    /// menu's (<c>&amp;Zoom</c>): after the menu's own <c>&amp;Paste</c> when the
+    /// terminal's clipboard holds text. Asked each time the menu opens, on
+    /// the UI thread. Null, the right button pastes at once, as it always
+    /// did. Needs <see cref="MouseSelection"/>.
+    /// </summary>
+    public Func<IReadOnlyList<MenuItem>>? MenuItems { get; set; }
+
     /// <summary>The title or progress changed, on the UI thread.</summary>
     public event EventHandler? Changed;
 
@@ -238,6 +248,7 @@ public sealed class RelayedProgram
         private bool _selectBlock;
         private bool _rightHeld; // the right button asked for a paste and is still down
         private bool _pasting; // the terminal was asked for its clipboard, and has not answered
+        private (int Row, int Column)? _menuAt; // where a right click opens the menu, once the clipboard answers
         private TextSelection? _selection; // what the drag has chosen so far
         private string _selectedText = string.Empty;
         private bool _redrawQueued; // a burst is drawn from the kept screen, at most once a frame
@@ -315,6 +326,9 @@ public sealed class RelayedProgram
 
         // How often a burst is drawn: a frame of a 60 Hz display.
         private static readonly TimeSpan BurstFrame = TimeSpan.FromSeconds(1.0 / 60);
+
+    // How long a right click's menu waits for the terminal's clipboard.
+    private static readonly TimeSpan ClipboardWait = TimeSpan.FromMilliseconds(300);
 
         // The frame after a burst: the pane as the burst left it.
         private void DrawBurst()
@@ -484,6 +498,14 @@ public sealed class RelayedProgram
                         tx.RequestClipboard();
                     }
 
+                    if (_program.MenuItems is not null)
+                    {
+                        // A terminal that never answers still gets the menu, without Paste.
+                        var at = (mouse.Row, mouse.Column);
+                        _menuAt = at;
+                        _ = Task.Delay(ClipboardWait).ContinueWith(_ => _program._ui.Post(() => OpenMenu(at, string.Empty)), TaskScheduler.Default);
+                    }
+
                     return true;
                 case MouseAction.Release when _rightHeld:
                     _rightHeld = false;
@@ -535,13 +557,65 @@ public sealed class RelayedProgram
             }
 
             _pasting = false;
+            if (_menuAt is { } at)
+            {
+                OpenMenu(at, clipboard.Text);
+                return;
+            }
+
+            Paste(clipboard.Text);
+        }
+
+        private void Paste(string text)
+        {
             Scroll(-_rowsBack);
             var program = new ArrayBufferWriter<byte>();
-            _proxy.Paste(clipboard.Text, program);
+            _proxy.Paste(text, program);
             if (program.WrittenCount > 0)
             {
                 _program._relay.Write(program.WrittenSpan);
             }
+        }
+
+        // The right click's menu at the pointer: Paste when the clipboard
+        // holds text, then the host's entries. Once, when the clipboard
+        // answers or the wait for it ends.
+        private void OpenMenu((int Row, int Column) at, string clipboard)
+        {
+            if (_menuAt != at || _closed)
+            {
+                return;
+            }
+
+            _menuAt = null;
+            _pasting = false;
+            List<MenuItem> items = [];
+            if (clipboard.Length > 0)
+            {
+                items.Add(new MenuItem("&Paste", () => Paste(clipboard)));
+            }
+
+            if (_program.MenuItems?.Invoke() is { Count: > 0 } host)
+            {
+                if (items.Count > 0)
+                {
+                    items.Add(MenuItem.Separator);
+                }
+
+                items.AddRange(host);
+            }
+
+            if (items.Count == 0)
+            {
+                return;
+            }
+
+            var menu = new ContextMenu(items) { LabelsMarkKeys = true };
+            // The pane under it is the program's, not the screen's: a repaint
+            // has the program draw what the menu covered.
+            menu.Closed += (_, _) => _view.Repaint();
+            menu.Show(_view.Screen, at.Row, at.Column);
+            _view.DrawFrame();
         }
 
         // Copy on select, as Windows Terminal does; OSC 52 reaches the desktop over SSH too.

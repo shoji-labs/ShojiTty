@@ -207,6 +207,62 @@ public class RelayedProgramTests
         Assert.DoesNotContain("\u001b[<", relay.Written, StringComparison.Ordinal); // the program heard nothing of the button
     }
 
+[Fact]
+    public async Task With_a_menu_the_right_button_opens_it_with_Paste_and_the_hosts_entries()
+    {
+        const string clipboardRequest = "\u001b]52;c;?\u0007";
+        const string copied = "copied elsewhere";
+        const string pasteRest = "aste", hostLabel = "&Zoom pane", hostRest = "oom pane";
+        const char pasteKey = 'p';
+        using var app = new HeadlessApplication();
+        var relay = new SelectingRelay();
+        var zoomed = 0;
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows)
+        {
+            MouseSelection = true,
+            MenuItems = () => [new MenuItem(hostLabel, () => zoomed++)],
+        });
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+
+        input.Type(RightButton(InsidePane, InsidePane));
+        input.Type(RightButton(InsidePane, InsidePane, released: true));
+        await UntilAsync(() => output.Text.Contains(clipboardRequest, StringComparison.Ordinal));
+        input.Type($"\u001b]52;c;{Convert.ToBase64String(Encoding.UTF8.GetBytes(copied))}\u0007");
+        await UntilAsync(() => output.Text.Contains(pasteRest, StringComparison.Ordinal) && output.Text.Contains(hostRest, StringComparison.Ordinal));
+        Assert.DoesNotContain(copied, relay.Written, StringComparison.Ordinal); // nothing pasted until Paste is chosen
+
+        input.Type(pasteKey.ToString());
+        await UntilAsync(() => relay.Written.Contains(copied, StringComparison.Ordinal));
+        Assert.Equal(0, zoomed);
+    }
+
+    [Fact]
+    public async Task A_terminal_that_never_says_what_its_clipboard_holds_gets_the_menu_without_Paste()
+    {
+        const string hostLabel = "&Zoom pane", hostRest = "oom pane", pasteRest = "aste";
+        const char zoomKey = 'z';
+        using var app = new HeadlessApplication();
+        var relay = new SelectingRelay();
+        var zoomed = 0;
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows)
+        {
+            MouseSelection = true,
+            MenuItems = () => [new MenuItem(hostLabel, () => zoomed++)],
+        });
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        await ShowAsync(app, program, output, input);
+
+        input.Type(RightButton(InsidePane, InsidePane));
+        input.Type(RightButton(InsidePane, InsidePane, released: true));
+        await UntilAsync(() => output.Text.Contains(hostRest, StringComparison.Ordinal));
+        Assert.DoesNotContain(pasteRest, output.Text, StringComparison.Ordinal);
+
+        input.Type(zoomKey.ToString());
+        await UntilAsync(() => Volatile.Read(ref zoomed) == 1);
+        Assert.DoesNotContain(zoomKey, relay.Written); // the key was the menu's, not the program's
+    }
+
     [Fact]
     public async Task Unless_the_host_turns_selection_on_the_mouse_is_the_programs_alone()
     {
