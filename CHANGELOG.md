@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/shoji-labs/ShojiTty/compare/v0.20.0...v0.21.0) (2026-12-17)
+
+
+### Features
+
+* **hosting:** paste into a program no view shows ([#74](https://github.com/shoji-labs/ShojiTty/issues/74)) ([4bda712](https://github.com/shoji-labs/ShojiTty/commit/4bda712328b26cba8af62d821bfeefbf19776918))
+
 ## [0.20.0](https://github.com/shoji-labs/ShojiTty/compare/v0.19.0...v0.20.0) (2026-12-17)
 
 
