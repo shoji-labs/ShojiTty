@@ -411,6 +411,90 @@ public class RelayedProgramTests
     }
 
     [Fact]
+    public async Task Copy_mode_goes_back_through_the_history_selects_lines_and_copies_them()
+    {
+        const int historyLimit = 100, extraRows = 8;
+        const string top = "g", down = "j", lineStart = "0", select = "v", lineEnd = "$", copy = "y";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var (columns, rows) = (ProgramColumns - (2 * PaneFrame), ProgramRows - (2 * PaneFrame));
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, columns, rows, historyLimit));
+        var lines = Enumerable.Range(0, rows + extraRows).Select(i => $"kept-line-{i:D2}").ToArray();
+        program.Output(Encoding.UTF8.GetBytes(string.Join("\r\n", lines)));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        var view = await ShowAsync(app, program, output, input);
+
+        Assert.True(await app.Ui.InvokeAsync(() => program.CopyMode(view)));
+        foreach (var key in new[] { top, lineStart, select, down, lineEnd, copy })
+        {
+            input.Type(key);
+        }
+
+        var selected = lines[0] + "\r\n" + lines[1];
+        var onTheClipboard = Convert.ToBase64String(Encoding.UTF8.GetBytes(selected));
+        await UntilAsync(() => output.Text.Contains(onTheClipboard, StringComparison.Ordinal));
+        Assert.Contains($"[{extraRows}/{extraRows}]", output.Text, StringComparison.Ordinal); // at the top of the history
+        Assert.False(await app.Ui.InvokeAsync(() => program.IsCopying(view))); // copying ends copy mode
+        Assert.Equal(string.Empty, relay.Written); // the program heard none of the keys
+    }
+
+    [Fact]
+    public async Task A_selection_in_copy_mode_reaches_rows_scrolled_out_of_the_pane()
+    {
+        const int historyLimit = 100, extraRows = 8;
+        const string top = "g", select = "v", pageDown = "\u001b[6~", lineEnd = "$", copy = "\r";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var (columns, rows) = (ProgramColumns - (2 * PaneFrame), ProgramRows - (2 * PaneFrame));
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, columns, rows, historyLimit));
+        var lines = Enumerable.Range(0, rows + extraRows).Select(i => $"kept-line-{i:D2}").ToArray();
+        program.Output(Encoding.UTF8.GetBytes(string.Join("\r\n", lines)));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        var view = await ShowAsync(app, program, output, input);
+
+        await app.Ui.InvokeAsync(() => program.CopyMode(view));
+        foreach (var key in new[] { top, select, pageDown, lineEnd, copy })
+        {
+            input.Type(key);
+        }
+
+        // From the history's first row to the end of the screen's first, a page down.
+        var selected = string.Join("\r\n", lines[..(extraRows + 1)]);
+        await UntilAsync(() => output.Text.Contains(ClipboardMark, StringComparison.Ordinal));
+        Assert.Equal(selected, Clipboard(output.Text));
+    }
+
+    [Fact]
+    public async Task Copy_mode_ends_on_q_and_the_keys_after_it_reach_the_program()
+    {
+        const int historyLimit = 100;
+        const string leave = "q", typed = "x";
+        using var app = new HeadlessApplication();
+        var relay = new RecordingRelay();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, relay, ProgramColumns, ProgramRows, historyLimit));
+        var (output, input) = (new RecordingOutput(), new TypedInput());
+        var view = await ShowAsync(app, program, output, input);
+
+        await app.Ui.InvokeAsync(() => program.CopyMode(view));
+        input.Type(leave);
+        input.Type(typed);
+
+        await UntilAsync(() => relay.Written.Contains(typed, StringComparison.Ordinal));
+        Assert.DoesNotContain(leave, relay.Written, StringComparison.Ordinal);
+        Assert.False(await app.Ui.InvokeAsync(() => program.IsCopying(view)));
+    }
+
+    [Fact]
+    public async Task Without_the_history_kept_here_there_is_no_copy_mode()
+    {
+        using var app = new HeadlessApplication();
+        var program = await app.Ui.InvokeAsync(() => new RelayedProgram(app.Ui, new RecordingRelay(), ProgramColumns, ProgramRows));
+        var view = await ShowAsync(app, program, new RecordingOutput());
+
+        Assert.False(await app.Ui.InvokeAsync(() => program.CopyMode(view)));
+    }
+
+    [Fact]
     public async Task A_new_size_reaches_the_screen_kept_here()
     {
         const int historyLimit = 100, columns = 60, rows = 20;
@@ -423,7 +507,7 @@ public class RelayedProgramTests
     }
 
     // A terminal attached to the application, with one focused pane the program's size showing it.
-    private static async Task ShowAsync(HeadlessApplication app, RelayedProgram program, RecordingOutput output, TypedInput? input = null)
+    private static async Task<TerminalView> ShowAsync(HeadlessApplication app, RelayedProgram program, RecordingOutput output, TypedInput? input = null)
     {
         var view = await app.AttachAsync(output, input ?? new TypedInput(), Size, Options);
         await app.Ui.InvokeAsync(() =>
@@ -433,6 +517,18 @@ public class RelayedProgramTests
             view.Screen.UpdateLayout();
             program.Show(view, new TerminalPaneController(pane));
         });
+        return view;
+    }
+
+    /// <summary>How a terminal is told what its clipboard holds (OSC 52).</summary>
+    private const string ClipboardMark = "\u001b]52;c;";
+
+    // What the last OSC 52 put on the clipboard.
+    private static string Clipboard(string output)
+    {
+        var start = output.LastIndexOf(ClipboardMark, StringComparison.Ordinal) + ClipboardMark.Length;
+        var end = output.IndexOfAny(['\u0007', '\u001b'], start);
+        return Encoding.UTF8.GetString(Convert.FromBase64String(output[start..end]));
     }
 
     private static async Task UntilAsync(Func<bool> condition)

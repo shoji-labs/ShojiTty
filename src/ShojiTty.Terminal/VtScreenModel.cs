@@ -131,7 +131,8 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
     /// The text of the cells <paramref name="selection"/> chooses on the
     /// screen as it was <paramref name="rowsBack"/> rows back, rows joined by
     /// <paramref name="newLine"/>, each without its trailing blanks, as a
-    /// terminal copies it.
+    /// terminal copies it. Rows above or below that screen (a selection made
+    /// while scrolling) are read from the history and the screen too.
     /// </summary>
     public string TextOf(int rowsBack, TextSelection selection, string newLine)
     {
@@ -139,7 +140,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         ArgumentNullException.ThrowIfNull(newLine);
         var top = HistoryCount - Math.Clamp(rowsBack, 0, HistoryCount);
         var rows = new List<string>();
-        for (var row = Math.Max(0, selection.Start.Row); row <= Math.Min(Rows - 1, selection.End.Row); row++)
+        for (var row = Math.Max(-top, selection.Start.Row); row <= Math.Min(HistoryCount + Rows - 1 - top, selection.End.Row); row++)
         {
             var line = LineAt(top + row);
             var (from, to) = selection.ColumnsOn(row, Math.Min(line.Columns, Columns));
