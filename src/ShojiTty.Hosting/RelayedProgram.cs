@@ -215,6 +215,29 @@ public sealed class RelayedProgram
         return showing;
     }
 
+    /// <summary>
+    /// tmux's copy mode, from the keyboard, in the pane of <paramref name="view"/>
+    /// showing the program: a cursor moves over the screen and back through
+    /// the history (<see cref="CopyModeCommands"/>), a selection stretches
+    /// from where it started to the cursor, and copying puts its text on the
+    /// terminal's clipboard. The program's output is kept meanwhile and shown
+    /// when copy mode ends. Needs the history kept here (<see cref="Model"/>);
+    /// false when it is not, or the program is not shown on the view.
+    /// </summary>
+    public bool CopyMode(TerminalView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        _ui.VerifyAccess();
+        return _showings.FirstOrDefault(showing => showing.IsOn(view)) is { } showing && showing.StartCopying();
+    }
+
+    /// <summary>Whether the pane of <paramref name="view"/> showing the program is in copy mode.</summary>
+    public bool IsCopying(TerminalView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return _showings.Any(showing => showing.IsOn(view) && showing.IsCopying);
+    }
+
     // A history to scroll through: kept here, or by the host.
     private bool KeptHistory => Model is not null || _relay is IProgramHistory;
 
@@ -254,6 +277,11 @@ public sealed class RelayedProgram
         private bool _redrawQueued; // a burst is drawn from the kept screen, at most once a frame
         private long _frameStarted; // when the frame output is counted in began (Stopwatch ticks)
         private int _frameBytes; // output drawn as it came in this frame
+        private bool _copying; // in copy mode: keys move the cursor and select
+        private CellPosition _copyCursor; // in the program's screen as shown
+        private (int Line, int Column)? _copyAnchor; // where the selection started, as a line of the history and screen together
+        private bool _copyBlock;
+        private int _copySeenHistory; // the history's rows when last drawn, so new output keeps the shown rows in place
 
         public Showing(RelayedProgram program, TerminalView view, TerminalPaneController controller)
         {
@@ -273,6 +301,38 @@ public sealed class RelayedProgram
 
         private TerminalPane Pane => _controller.Pane;
 
+        public bool IsOn(TerminalView view) => ReferenceEquals(_view, view);
+
+        public bool IsCopying => _copying;
+
+        public bool StartCopying()
+        {
+            if (_program.Model is not { } model || _closed)
+            {
+                return false;
+            }
+
+            if (!_copying)
+            {
+                _copying = true;
+                _copySeenHistory = model.HistoryCount;
+                _copyCursor = _rowsBack == 0
+                    ? new CellPosition(Math.Clamp(model.Cursor.Row, 0, model.Rows - 1), Math.Clamp(model.Cursor.Column, 0, model.Columns - 1))
+                    : new CellPosition(0, 0);
+                (_copyAnchor, _copyBlock) = (null, false);
+                Redraw();
+            }
+
+            return true;
+        }
+
+        private void StopCopying()
+        {
+            (_copying, _copyAnchor, _selectedText) = (false, null, string.Empty);
+            _rowsBack = 0;
+            Redraw();
+        }
+
         // Whether the pane can be drawn where the proxy thinks it is.
         private bool Drawable =>
             !_closed && !Pane.IsMinimised && Pane.IsEffectivelyVisible
@@ -280,7 +340,7 @@ public sealed class RelayedProgram
 
         public void Draw(byte[] chunk)
         {
-            if (_rowsBack > 0 || _selection is not null)
+            if (_rowsBack > 0 || _selection is not null || _copying)
             {
                 return; // scrolled back or selecting: the pane keeps what it shows, and is drawn anew when it returns
             }
@@ -335,7 +395,7 @@ public sealed class RelayedProgram
         {
             _redrawQueued = false;
             (_frameStarted, _frameBytes) = (Stopwatch.GetTimestamp(), 0);
-            if (!_closed && _rowsBack == 0 && _selection is null)
+            if (!_closed && _rowsBack == 0 && _selection is null && !_copying)
             {
                 Redraw();
             }
@@ -388,6 +448,11 @@ public sealed class RelayedProgram
         // position at the top right, with the selection shown.
         private ReadOnlyMemory<byte> KeptScreen(ScreenModel model)
         {
+            if (_copying)
+            {
+                return CopyScreen(model);
+            }
+
             _rowsBack = Math.Min(_rowsBack, model.HistoryCount);
             if (_selection is { } selection)
             {
@@ -404,6 +469,124 @@ public sealed class RelayedProgram
         }
 
         private const string SelectionNewLine = "\r\n"; // copied lines end as Windows ends them
+
+        // Copy mode's screen: the rows shown kept in place as output comes,
+        // the selection (or the cursor's cell) inverted, the position at the top right.
+        private ReadOnlyMemory<byte> CopyScreen(ScreenModel model)
+        {
+            _rowsBack = Math.Clamp(_rowsBack + model.HistoryCount - _copySeenHistory, 0, model.HistoryCount);
+            _copySeenHistory = model.HistoryCount;
+            var shown = CopySelection(model);
+            _selectedText = _copyAnchor is null ? string.Empty : model.TextOf(_rowsBack, shown, SelectionNewLine);
+            var position = $"[{_rowsBack}/{model.HistoryCount}]";
+            return Encoding.UTF8.GetBytes(model.FormattedBack(_rowsBack, shown, position, _program.ScrollPositionStyle));
+        }
+
+        private TextSelection CopySelection(ScreenModel model)
+        {
+            if (_copyAnchor is not { } anchor)
+            {
+                return new TextSelection(_copyCursor, _copyCursor, IsBlock: false);
+            }
+
+            var top = model.HistoryCount - _rowsBack;
+            return new TextSelection(new CellPosition(anchor.Line - top, anchor.Column), _copyCursor, _copyBlock);
+        }
+
+        // A copy-mode key: the cursor moves (scrolling at the edges), a
+        // selection starts or is copied, or copy mode ends. Others do nothing.
+        private void CopyKey(KeyInput key)
+        {
+            var model = _program.Model!;
+            var (row, column) = (_copyCursor.Row, _copyCursor.Column);
+            var history = model.HistoryCount;
+            if (CopyModeCommands.Copy.Takes(key))
+            {
+                Copy(_selectedText);
+                StopCopying();
+                return;
+            }
+
+            if (CopyModeCommands.ClearSelection.Takes(key) && _copyAnchor is not null)
+            {
+                _copyAnchor = null;
+            }
+            else if (CopyModeCommands.Leave.Takes(key))
+            {
+                StopCopying();
+                return;
+            }
+            else if (CopyModeCommands.Up.Takes(key))
+            {
+                if (row > 0)
+                {
+                    row--;
+                }
+                else
+                {
+                    _rowsBack = Math.Min(history, _rowsBack + 1);
+                }
+            }
+            else if (CopyModeCommands.Down.Takes(key))
+            {
+                if (row < model.Rows - 1)
+                {
+                    row++;
+                }
+                else
+                {
+                    _rowsBack = Math.Max(0, _rowsBack - 1);
+                }
+            }
+            else if (CopyModeCommands.Left.Takes(key))
+            {
+                column = Math.Max(0, column - 1);
+            }
+            else if (CopyModeCommands.Right.Takes(key))
+            {
+                column = Math.Min(model.Columns - 1, column + 1);
+            }
+            else if (CopyModeCommands.LineStart.Takes(key))
+            {
+                column = 0;
+            }
+            else if (CopyModeCommands.LineEnd.Takes(key))
+            {
+                var line = model.TextOf(_rowsBack, new TextSelection(new CellPosition(row, 0), new CellPosition(row, model.Columns - 1), IsBlock: false), SelectionNewLine);
+                column = Math.Clamp(TextCells.Width(line) - 1, 0, model.Columns - 1);
+            }
+            else if (CopyModeCommands.PageUp.Takes(key))
+            {
+                _rowsBack = Math.Min(history, _rowsBack + model.Rows);
+            }
+            else if (CopyModeCommands.PageDown.Takes(key))
+            {
+                _rowsBack = Math.Max(0, _rowsBack - model.Rows);
+            }
+            else if (CopyModeCommands.Top.Takes(key))
+            {
+                (_rowsBack, row, column) = (history, 0, 0);
+            }
+            else if (CopyModeCommands.Bottom.Takes(key))
+            {
+                (_rowsBack, row) = (0, model.Rows - 1);
+            }
+            else if (CopyModeCommands.Select.Takes(key))
+            {
+                _copyAnchor = (history - _rowsBack + row, column);
+            }
+            else if (CopyModeCommands.Rectangle.Takes(key))
+            {
+                _copyBlock = !_copyBlock;
+            }
+            else
+            {
+                return;
+            }
+
+            _copyCursor = new CellPosition(row, column);
+            Redraw();
+        }
 
         // The wheel the program did not take scrolls through the history.
         private void Scroll(int rows)
@@ -457,6 +640,9 @@ public sealed class RelayedProgram
             var program = new ArrayBufferWriter<byte>();
             switch (e.Input)
             {
+                case KeyInput key when _copying:
+                    CopyKey(key);
+                    break;
                 case KeyInput key:
                     Scroll(-_rowsBack); // typing returns to the program as it is now, as in a terminal
                     _proxy.Key(key, program);
@@ -530,7 +716,7 @@ public sealed class RelayedProgram
                     if (chosen)
                     {
                         Copy(_selectedText);
-                        _rowsBack = 0; // and back to the program as it is now
+                        (_rowsBack, _copying, _copyAnchor) = (0, false, null); // and back to the program as it is now
                         Redraw();
                     }
 
