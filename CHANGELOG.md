@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/shoji-labs/ShojiTty/compare/v0.15.1...v0.16.0) (2026-12-17)
+
+
+### Features
+
+* a right click opens the pane's menu, with Paste when the clipboard holds text ([#63](https://github.com/shoji-labs/ShojiTty/issues/63)) ([70c982c](https://github.com/shoji-labs/ShojiTty/commit/70c982c6665de4ce96518e3670a0e941ca2412ca))
+
 ## [0.15.1](https://github.com/shoji-labs/ShojiTty/compare/v0.15.0...v0.15.1) (2026-12-17)
 
 
