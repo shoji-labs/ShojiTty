@@ -24,6 +24,47 @@ public sealed class Screen : Element
     /// <summary>The thread that owns this element tree.</summary>
     public UiThread UiThread { get; }
 
+    private Element? _content;
+
+    /// <summary>
+    /// The element that fills the screen (WinUI's <c>Window.Content</c>),
+    /// under every other child: each layout gives it the screen's whole
+    /// rectangle, so a host sets it once and never sizes it again on a resize.
+    /// </summary>
+    public Element? Content
+    {
+        get => _content;
+        set
+        {
+            if (ReferenceEquals(value, _content))
+            {
+                return;
+            }
+
+            if (_content is { } previous && previous.Parent == this)
+            {
+                Remove(previous);
+            }
+
+            _content = value;
+            if (value is not null)
+            {
+                Insert(0, value);
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (_content is { } content && content.Parent == this)
+        {
+            content.Bounds = new Rect(0, 0, finalSize.Height, finalSize.Width);
+        }
+
+        return base.ArrangeOverride(finalSize);
+    }
+
     /// <summary>Logical focus: where keys go.</summary>
     public LogicalFocus Focus { get; }
 
