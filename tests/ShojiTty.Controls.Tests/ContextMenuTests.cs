@@ -48,6 +48,21 @@ public class ContextMenuTests
     }
 
     [Fact]
+    public void Closing_returns_the_focus_to_what_had_it_or_to_where_the_app_moved_it()
+    {
+        var menu = Open();
+        Assert.Same(_owner, menu.ReturnFocus);
+        menu.Close();
+        Assert.Same(_owner, _screen.Focus.Focused);
+
+        var other = _screen.Add(new Element { Name = "other", Bounds = new Rect(0, 0, 1, 1), IsFocusable = true });
+        menu = Open();
+        menu.ReturnFocus = other; // the app chose another element while the menu held the focus
+        menu.Close();
+        Assert.Same(other, _screen.Focus.Focused);
+    }
+
+    [Fact]
     public void Near_the_edges_it_moves_up_and_left_to_fit()
     {
         var menu = Open(row: 18, column: 35);
