@@ -611,12 +611,9 @@ public sealed class RelayedProgram
             }
 
             var menu = new ContextMenu(items) { LabelsMarkKeys = true };
-            menu.Closed += (_, _) =>
-            {
-                // The pane under it is the program's, not the screen's: every cell is drawn anew.
-                _view.Invalidate();
-                _view.DrawFrame();
-            };
+            // The pane under it is the program's, not the screen's: a repaint
+            // has the program draw what the menu covered.
+            menu.Closed += (_, _) => _view.Repaint();
             menu.Show(_view.Screen, at.Row, at.Column);
             _view.DrawFrame();
         }
