@@ -18,5 +18,5 @@ jobs:
       # published with NativeAOT, loaded and called on each platform, x64 and ARM64.
       native-aot-project: tests/ShojiTty.NativeAot/ShojiTty.NativeAot.csproj
       native-aot-run: ./tools/Test-NativeLibrary.ps1 -Directory native-aot -Name ShojiTty.NativeAot
-    # Matrix, platform costs and the macOS self-hosted runner rationale are
-    # documented in shoji-labs/infrastructure (README + workflow headers).
+    # Windows, Linux and macOS (this repository is public, so macOS runs on
+    # pull requests too), every step in pwsh: see shoji-labs/infrastructure.

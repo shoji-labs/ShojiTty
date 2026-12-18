@@ -1,18 +1,16 @@
 using System.Buffers.Binary;
 using System.IO.Pipes;
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
-using static ShojiTty.Pty.Windows.NativeMethods;
 
 namespace ShojiTty.Pty;
 
 /// <summary>
-/// Windows: the process that stays on the real console while another one
-/// (<see cref="ConsoleTakeover"/>) lives on pseudo consoles of its own. It
-/// writes what it receives to the real console, and sends back what is
-/// typed there (VT input) and the window's size. Run it in a process
-/// started on the real console, with the pipe name it is given; it ends
-/// when the other side closes the pipe, putting the console's modes back.
+/// The process that stays on the real terminal while another one
+/// (<see cref="ConsoleTakeover"/>) lives on pseudo consoles of its own, on
+/// Windows, Linux and macOS. It writes what it receives to the terminal, and
+/// sends back what is typed there (VT input) and the terminal's size. Run it
+/// in a process started on the real terminal, with the pipe name it is
+/// given; it ends when the other side closes the pipe, putting the
+/// terminal's modes back.
 /// </summary>
 /// <remarks>
 /// Two named pipes: <c>{name}.out</c> carries raw frames to the terminal;
@@ -20,7 +18,8 @@ namespace ShojiTty.Pty;
 /// little-endian length and the payload (<see cref="RelayMessage"/>).
 /// A host with a transport of its own (a multiplexer's client, which talks
 /// to its server over a protocol of its own) gives an
-/// <see cref="IConsoleRelayPeer"/> instead.
+/// <see cref="IConsoleRelayPeer"/> instead. How the terminal is read and
+/// written is each system's (<see cref="RelayTerminal"/>).
 /// </remarks>
 public static class ConsoleRelay
 {
@@ -28,7 +27,6 @@ public static class ConsoleRelay
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Relays until the other process closes <paramref name="pipeName"/>.</summary>
-    [SupportedOSPlatform("windows")]
     public static void Run(string pipeName)
     {
         ArgumentException.ThrowIfNullOrEmpty(pipeName);
@@ -40,44 +38,19 @@ public static class ConsoleRelay
     }
 
     /// <summary>
-    /// Relays between the real console and <paramref name="peer"/> until the
+    /// Relays between the real terminal and <paramref name="peer"/> until the
     /// peer has no more output (<see cref="IConsoleRelayPeer.Read"/> returns
-    /// 0), then puts the console's modes back. The peer is called on threads
+    /// 0), then puts the terminal's modes back. The peer is called on threads
     /// of the relay's own as well as the caller's.
     /// </summary>
-    [SupportedOSPlatform("windows")]
-    public static unsafe void Run(IConsoleRelayPeer peer, ConsoleRelayOptions? options = null)
+    public static void Run(IConsoleRelayPeer peer, ConsoleRelayOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(peer);
         options ??= new ConsoleRelayOptions();
-        var input = GetStdHandle(StdInput);
-        var output = GetStdHandle(StdOutput);
-        GetConsoleMode(input, out var inputMode);
-        GetConsoleMode(output, out var outputMode);
-        var (inputCodePage, outputCodePage) = (GetConsoleCP(), GetConsoleOutputCP());
-        // VT both ways, UTF-8 both ways: keys, the mouse and query answers
-        // arrive as the VT text a Unix terminal sends; Ctrl-C is a byte.
-        SetConsoleMode(input, EnableVirtualTerminalInput | EnableExtendedFlags);
-        var relayedOutput = outputMode | EnableProcessedOutput | EnableVirtualTerminalProcessing;
-        SetConsoleMode(output, options.WrapsWhereTold ? relayedOutput | DisableNewlineAutoReturn : relayedOutput);
-        SetConsoleCP(Utf8CodePage);
-        SetConsoleOutputCP(Utf8CodePage);
-
-        void Write(ReadOnlySpan<byte> bytes)
-        {
-            fixed (byte* p = bytes)
-            {
-                var at = 0;
-                while (at < bytes.Length && WriteFile(output, p + at, bytes.Length - at, out var written, 0) && written > 0)
-                {
-                    at += written;
-                }
-            }
-        }
-
+        using var terminal = RelayTerminal.Open(options);
         if (options.AlternateScreen)
         {
-            Write(VtRelay.EnterAlternateScreen);
+            terminal.Write(VtRelay.EnterAlternateScreen);
         }
 
         var done = new CancellationTokenSource();
@@ -86,13 +59,10 @@ public static class ConsoleRelay
             var buffer = new byte[4096];
             while (!done.IsCancellationRequested)
             {
-                int read;
-                fixed (byte* p = buffer)
+                var read = terminal.Read(buffer);
+                if (read <= 0)
                 {
-                    if (!ReadFile(input, p, buffer.Length, out read, 0) || read == 0)
-                    {
-                        return;
-                    }
+                    return;
                 }
 
                 peer.Typed(buffer.AsSpan(0, read));
@@ -103,7 +73,7 @@ public static class ConsoleRelay
             var last = (Columns: -1, Rows: -1);
             while (!done.IsCancellationRequested)
             {
-                var now = (Columns: Console.WindowWidth, Rows: Console.WindowHeight);
+                var now = terminal.Size;
                 if (now != last)
                 {
                     last = now;
@@ -123,16 +93,18 @@ public static class ConsoleRelay
             while ((n = peer.Read(frame)) > 0)
             {
                 var relayed = frame.AsSpan(0, n);
-                if (options.AnswersClipboard && VtRelay.WithoutClipboardRequest(relayed) is { } rest)
+                if (options.AnswersClipboard
+                    && VtRelay.WithoutClipboardRequest(relayed) is { } rest
+                    && terminal.ClipboardText() is { } text)
                 {
                     // Asked what the clipboard holds: answered here, as the
-                    // terminal would, since Windows Terminal answers no one.
-                    Write(rest);
-                    peer.Typed(VtRelay.ClipboardAnswer(ClipboardText()));
+                    // terminal would; Windows Terminal answers no one.
+                    terminal.Write(rest);
+                    peer.Typed(VtRelay.ClipboardAnswer(text));
                     continue;
                 }
 
-                Write(relayed);
+                terminal.Write(relayed);
             }
         }
         catch (IOException)
@@ -144,52 +116,13 @@ public static class ConsoleRelay
             done.Cancel();
             if (options.GivesBackModes)
             {
-                Write(VtRelay.GiveBackModes);
+                terminal.Write(VtRelay.GiveBackModes);
             }
 
             if (options.AlternateScreen)
             {
-                Write(VtRelay.LeaveAlternateScreen);
+                terminal.Write(VtRelay.LeaveAlternateScreen);
             }
-
-            SetConsoleMode(input, inputMode);
-            SetConsoleMode(output, outputMode);
-            SetConsoleCP(inputCodePage);
-            SetConsoleOutputCP(outputCodePage);
-        }
-    }
-
-    // The text on this desktop's clipboard; empty when it holds none or
-    // another program has it open.
-    [SupportedOSPlatform("windows")]
-    private static unsafe string ClipboardText()
-    {
-        if (!OpenClipboard(0))
-        {
-            return string.Empty;
-        }
-
-        try
-        {
-            var data = GetClipboardData(UnicodeTextFormat);
-            var text = data == 0 ? 0 : GlobalLock(data);
-            if (text == 0)
-            {
-                return string.Empty;
-            }
-
-            try
-            {
-                return Marshal.PtrToStringUni(text) ?? string.Empty;
-            }
-            finally
-            {
-                GlobalUnlock(data);
-            }
-        }
-        finally
-        {
-            CloseClipboard();
         }
     }
 
@@ -254,8 +187,12 @@ public sealed record ConsoleRelayOptions
 
     /// <summary>
     /// Answers a request for the clipboard's text (OSC 52 with <c>?</c>) in
-    /// what is relayed, from this desktop's clipboard, instead of passing it
-    /// to the terminal: Windows Terminal lets no program read the clipboard.
+    /// what is relayed, from the system's clipboard, instead of passing it
+    /// to the terminal, which may not answer (Windows Terminal never does).
+    /// On Windows from the desktop's clipboard; on macOS from
+    /// <c>pbpaste</c>; on Linux from <c>wl-paste</c>, <c>xclip</c> or
+    /// <c>xsel</c>, and when none is installed the request goes to the
+    /// terminal after all.
     /// </summary>
     public bool AnswersClipboard { get; init; }
 
@@ -267,9 +204,10 @@ public sealed record ConsoleRelayOptions
     public bool GivesBackModes { get; init; }
 
     /// <summary>
-    /// The console adds no line break of its own at the right margin
-    /// (<c>DISABLE_NEWLINE_AUTO_RETURN</c>): what is relayed wraps where it
-    /// says, and a redraw does not drift.
+    /// The terminal adds no line break of its own at the right margin: what
+    /// is relayed wraps where it says, and a redraw does not drift. On
+    /// Windows the console is told so (<c>DISABLE_NEWLINE_AUTO_RETURN</c>);
+    /// a Unix terminal in raw mode already behaves so.
     /// </summary>
     public bool WrapsWhereTold { get; init; }
 }
