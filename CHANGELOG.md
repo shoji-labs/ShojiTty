@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/shoji-labs/ShojiTty/compare/v0.23.0...v0.24.0) (2026-12-18)
+
+
+### Features
+
+* **pty:** ConsoleRelay on Linux and macOS ([#82](https://github.com/shoji-labs/ShojiTty/issues/82)) ([e4d273d](https://github.com/shoji-labs/ShojiTty/commit/e4d273d494dd1fa25dc621d0d8fac268be9d9c89))
+
 ## [0.23.0](https://github.com/shoji-labs/ShojiTty/compare/v0.22.0...v0.23.0) (2026-12-18)
 
 
