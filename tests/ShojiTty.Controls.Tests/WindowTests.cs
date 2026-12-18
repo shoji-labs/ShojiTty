@@ -429,6 +429,30 @@ public class WindowTests
     }
 
     [Fact]
+    public void A_message_takes_the_whole_bar_until_it_is_cleared()
+    {
+        const int width = 60;
+        const string label = "[work] ", message = "copied 12 lines";
+        var screen = NewScreen(width: width);
+        var bar = screen.Add(new TaskBar { Position = TaskBarPosition.BottomLeft, Left = label, Bounds = new Rect(0, 0, 1, width) });
+        bar.Entries.Add(new TaskBarEntry("0:pwsh*"));
+        var surface = new Surface(20, width);
+
+        bar.Message = message;
+        screen.Render(surface);
+        var shown = surface.RowText(0);
+        var lastColumn = width - 1;
+        var messageBackground = surface.StyleAt(0, lastColumn).Background;
+
+        bar.Message = null;
+        screen.Render(surface);
+
+        Assert.Equal(message, shown.TrimEnd());
+        Assert.Equal(bar.MessageStyle.Background, messageBackground);
+        Assert.StartsWith(label, surface.RowText(0), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_failed_job_is_red_a_running_one_shows_its_progress()
     {
         var bar = new TaskBar();
