@@ -86,6 +86,15 @@ public sealed class TaskBar : Element
     /// <summary>Text on the right (the clock), shown when there is room.</summary>
     public string Right { get; set; } = string.Empty;
 
+    /// <summary>
+    /// A message shown across the whole bar in place of its labels and
+    /// entries (tmux's display-message), until set back to null or empty.
+    /// </summary>
+    public string? Message { get; set; }
+
+    /// <summary>The message (tmux's message-style: black on yellow).</summary>
+    public Style MessageStyle { get; set; } = Style.Colors(Color.Black, Color.Yellow);
+
     /// <summary>The bar.</summary>
     public Style BarStyle { get => _barStyle ?? Theme.TaskBar; set => _barStyle = value; }
 
@@ -149,6 +158,13 @@ public sealed class TaskBar : Element
         _hits.Clear();
         if (canvas.Height == 0 || canvas.Width == 0)
         {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(Message))
+        {
+            canvas.Fill(new Rect(0, 0, 1, canvas.Width), ' ', MessageStyle);
+            canvas.Write(0, 0, Message, MessageStyle);
             return;
         }
 
