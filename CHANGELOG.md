@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/shoji-labs/ShojiTty/compare/v0.22.0...v0.23.0) (2026-12-18)
+
+
+### Features
+
+* **controls:** show a message across the taskbar ([#80](https://github.com/shoji-labs/ShojiTty/issues/80)) ([959490f](https://github.com/shoji-labs/ShojiTty/commit/959490f6be4fd72cf3b88279a0d343daca51ad14))
+
 ## [0.22.0](https://github.com/shoji-labs/ShojiTty/compare/v0.21.1...v0.22.0) (2026-12-17)
 
 
