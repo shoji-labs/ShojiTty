@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   ci:
-    uses: shoji-labs/infrastructure/.github/workflows/dotnet-ci.yml@ci/pwsh-and-macos
+    uses: shoji-labs/infrastructure/.github/workflows/dotnet-ci.yml@main
     with:
       # A package that no longer packs fails here.
       pack: true
