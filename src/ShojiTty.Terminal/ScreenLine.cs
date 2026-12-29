@@ -25,6 +25,15 @@ internal struct GridCell
     /// <summary>Blank and with no attributes: what a line holds past its end.</summary>
     public readonly bool IsDefaultBlank => Width == 1 && Code == Space && Attributes == TextAttributes.Defaults;
 
+    /// <summary>Appends the character, when the cell holds a single one (<see cref="Code"/> is not below 0).</summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    public readonly void AppendCharacter(StringBuilder text)
+    {
+        Span<char> utf16 = stackalloc char[2];
+        var length = new Rune(Code).EncodeToUtf16(utf16);
+        text.Append(utf16[..length]);
+    }
+
     [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public static GridCell Blank(TextAttributes attributes) => new() { Code = Space, Attributes = attributes, Width = 1 };
 
@@ -100,9 +109,7 @@ internal sealed class GraphemeTable
             return;
         }
 
-        Span<char> utf16 = stackalloc char[2];
-        var length = new Rune(cell.Code).EncodeToUtf16(utf16);
-        text.Append(utf16[..length]);
+        cell.AppendCharacter(text);
     }
 
     private static string[] CreateAsciiText()

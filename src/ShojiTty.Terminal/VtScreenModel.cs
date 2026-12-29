@@ -65,6 +65,37 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         (AlternateScreen ? Csi + "?1049h" : string.Empty) + Formatted() + ModesFormatted();
 
     /// <summary>
+    /// Copies the screen as it is now into <paramref name="snapshot"/>, to
+    /// compare with a later one: <see cref="ScreenChanges"/> writes only what
+    /// changed between two, for a terminal that already shows the older.
+    /// </summary>
+    [PerformanceSensitive(KeystrokeLatency)]
+    public void CopyTo(ScreenSnapshot snapshot) => snapshot.Fill(LineSpan, Columns, _graphemes, new TerminalModes
+    {
+        AlternateScreen = AlternateScreen,
+        Printing = Printing,
+        Attributes = _attributes,
+        CursorRow = _row,
+        CursorColumn = _column,
+        CursorVisible = CursorVisible,
+        CursorShape = CursorShape,
+        ApplicationCursorKeys = ApplicationCursorKeys,
+        ApplicationKeypad = ApplicationKeypad,
+        BracketedPaste = BracketedPaste,
+        WantsFocus = WantsFocus,
+        Mouse = Mouse,
+        SgrMouse = _sgrMouse,
+    });
+
+    // In origin mode a terminal cannot be told a row outside the scroll
+    // region. A cursor there matters more than the mode, which is left out.
+    private PrintingModes Printing
+    {
+        [PerformanceSensitive(KeystrokeLatency)]
+        get => new(_top, _bottom, _originMode && _row >= _top && _row <= _bottom, _autoWrap, _insertMode, _g0, _g1, _shifted);
+    }
+
+    /// <summary>
     /// The escape sequences that draw the screen as it was
     /// <paramref name="rowsBack"/> rows back in its history (no further than
     /// the history goes; 0: as it is now), on a terminal of the same size,
@@ -480,7 +511,7 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
         }
     }
 
-    private static string MouseMode(MouseTracking tracking) => tracking switch
+    internal static string MouseMode(MouseTracking tracking) => tracking switch
     {
         MouseTracking.Buttons => "1000",
         MouseTracking.Drag => "1002",
@@ -633,43 +664,9 @@ public sealed partial class ScreenModel : IVtSequenceReceiver
     // After the cells: what the program had set up, so its next output lands as it would have.
     private void FormatState(StringBuilder sb, TextAttributes pen)
     {
-        if (_top != 0 || _bottom != Rows - 1)
-        {
-            Vt.ScrollRegion(sb, _top, _bottom);
-        }
-
-        if (_originMode)
-        {
-            sb.Append(Csi).Append("?6h");
-        }
-
-        if (!_autoWrap)
-        {
-            Vt.AutoWrap(sb, false);
-        }
-
-        if (_insertMode)
-        {
-            sb.Append(Csi).Append("4h");
-        }
-
-        if (_g0 != 'B')
-        {
-            sb.Append("\u001b(").Append(_g0);
-        }
-
-        if (_g1 != 'B')
-        {
-            sb.Append("\u001b)").Append(_g1);
-        }
-
-        if (_shifted)
-        {
-            sb.Append('\u000e');
-        }
-
+        Printing.Set(sb, Rows);
         Vt.SgrDiff(sb, pen, _attributes);
-        Vt.MoveTo(sb, _originMode ? _row - _top : _row, _column);
+        Vt.MoveTo(sb, Printing.Origin ? _row - _top : _row, _column);
         if (CursorShape != 0)
         {
             sb.Append(Csi).Append(CursorShape).Append(" q");
