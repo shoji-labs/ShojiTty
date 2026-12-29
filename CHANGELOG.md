@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/shoji-labs/ShojiTty/compare/v0.24.0...v0.25.0) (2026-12-29)
+
+
+### Features
+
+* **terminal:** send only what changed on a screen ([#84](https://github.com/shoji-labs/ShojiTty/issues/84)) ([b1c10cb](https://github.com/shoji-labs/ShojiTty/commit/b1c10cbb26374935cc9b99b4e5534569ea7a44a9))
+
 ## [0.24.0](https://github.com/shoji-labs/ShojiTty/compare/v0.23.0...v0.24.0) (2026-12-18)
 
 
