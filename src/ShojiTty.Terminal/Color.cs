@@ -19,9 +19,11 @@ public enum ColorKind
 /// <summary>A terminal colour: the default, a basic (16-colour) or 256-colour palette entry, or 24-bit RGB.</summary>
 public readonly record struct Color
 {
+    private readonly byte _kind; // one byte, so that a cell of a screen is small and has no padding
+
     private Color(ColorKind kind, byte index, byte r, byte g, byte b)
     {
-        Kind = kind;
+        _kind = (byte)kind;
         Index = index;
         R = r;
         G = g;
@@ -29,7 +31,7 @@ public readonly record struct Color
     }
 
     /// <summary>How this colour is specified.</summary>
-    public ColorKind Kind { get; }
+    public ColorKind Kind => (ColorKind)_kind;
 
     /// <summary>The palette index for <see cref="ColorKind.Basic"/> (0–15) and <see cref="ColorKind.Indexed"/> (0–255).</summary>
     public byte Index { get; }

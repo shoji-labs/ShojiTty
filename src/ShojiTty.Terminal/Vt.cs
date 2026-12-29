@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Roslyn.Utilities;
 
 namespace ShojiTty.Terminal;
 
@@ -450,6 +451,7 @@ internal static class Vt
     /// <paramref name="to"/>, using only targeted resets (39, 49, 22, 24...).
     /// Emits nothing when they are equal. Never emits SGR 0.
     /// </summary>
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     public static void SgrDiff(StringBuilder sb, TextAttributes from, TextAttributes to)
     {
         if (from == to)
@@ -457,63 +459,93 @@ internal static class Vt
             return;
         }
 
-        var codes = new List<string>(4);
+        sb.Append(Csi);
+        var codes = sb.Length; // each code ends with a semicolon; the last one becomes the m
 
         // Bold and dim share one reset (22), which clears both: if either has
         // to go off, reset both and re-enable whichever must stay on.
-        var boldOff = from.Bold && !to.Bold;
-        var dimOff = from.Dim && !to.Dim;
-        if (boldOff || dimOff)
-        {
-            codes.Add("22");
-            if (to.Bold) { codes.Add("1"); }
-            if (to.Dim) { codes.Add("2"); }
-        }
-        else
-        {
-            if (to.Bold && !from.Bold) { codes.Add("1"); }
-            if (to.Dim && !from.Dim) { codes.Add("2"); }
-        }
+        var reset = (from.Bold && !to.Bold) || (from.Dim && !to.Dim);
+        if (reset) { Code(sb, 22); }
+        if (to.Bold && (reset || !from.Bold)) { Code(sb, 1); }
+        if (to.Dim && (reset || !from.Dim)) { Code(sb, 2); }
 
-        Flag(codes, from.Italic, to.Italic, "3", "23");
-        Flag(codes, from.Underline, to.Underline, "4", "24");
-        Flag(codes, from.Blink, to.Blink, "5", "25");
-        Flag(codes, from.Inverse, to.Inverse, "7", "27");
-        Flag(codes, from.Hidden, to.Hidden, "8", "28");
-        Flag(codes, from.Strikethrough, to.Strikethrough, "9", "29");
-        Flag(codes, from.Overline, to.Overline, "53", "55");
+        Flag(sb, from.Italic, to.Italic, 3, 23);
+        Flag(sb, from.Underline, to.Underline, 4, 24);
+        Flag(sb, from.Blink, to.Blink, 5, 25);
+        Flag(sb, from.Inverse, to.Inverse, 7, 27);
+        Flag(sb, from.Hidden, to.Hidden, 8, 28);
+        Flag(sb, from.Strikethrough, to.Strikethrough, 9, 29);
+        Flag(sb, from.Overline, to.Overline, 53, 55);
 
-        if (from.Foreground != to.Foreground) { codes.Add(ColorCode(to.Foreground, 30, 90, "38", "39")); }
-        if (from.Background != to.Background) { codes.Add(ColorCode(to.Background, 40, 100, "48", "49")); }
-        if (from.UnderlineColor != to.UnderlineColor) { codes.Add(UnderlineColorCode(to.UnderlineColor)); }
+        if (from.Foreground != to.Foreground) { ColorCode(sb, to.Foreground, 30, 90, 38, 39); }
+        if (from.Background != to.Background) { ColorCode(sb, to.Background, 40, 100, 48, 49); }
+        if (from.UnderlineColor != to.UnderlineColor) { UnderlineColorCode(sb, to.UnderlineColor); }
 
-        sb.Append(Csi).AppendJoin(';', codes).Append('m');
+        System.Diagnostics.Debug.Assert(sb.Length > codes, "different attributes with no code between them");
+        sb.Length--;
+        sb.Append('m');
     }
-
     /// <summary>SGR 0: reset every attribute. Only for session boundaries.</summary>
     public static void SgrResetAll(StringBuilder sb) => sb.Append(Csi).Append("0m");
 
-    private static void Flag(List<string> codes, bool from, bool to, string on, string off)
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void Code(StringBuilder sb, int code) => sb.Append(code).Append(';');
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void Flag(StringBuilder sb, bool from, bool to, int on, int off)
     {
         if (from != to)
         {
-            codes.Add(to ? on : off);
+            Code(sb, to ? on : off);
         }
     }
 
-    private static string ColorCode(Color c, int basicBase, int brightBase, string extended, string reset) => c.Kind switch
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void ColorCode(StringBuilder sb, Color c, int basicBase, int brightBase, int extended, int reset)
     {
-        ColorKind.Default => reset,
-        ColorKind.Basic when c.Index < 8 => (basicBase + c.Index).ToString(System.Globalization.CultureInfo.InvariantCulture),
-        ColorKind.Basic => (brightBase + c.Index - 8).ToString(System.Globalization.CultureInfo.InvariantCulture),
-        ColorKind.Indexed => $"{extended};5;{c.Index}",
-        _ => $"{extended};2;{c.R};{c.G};{c.B}",
-    };
+        switch (c.Kind)
+        {
+            case ColorKind.Default:
+                Code(sb, reset);
+                break;
+            case ColorKind.Basic:
+                Code(sb, c.Index < 8 ? basicBase + c.Index : brightBase + c.Index - 8);
+                break;
+            default:
+                ExtendedColorCode(sb, c, extended);
+                break;
+        }
+    }
 
-    private static string UnderlineColorCode(Color c) => c.Kind switch
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void UnderlineColorCode(StringBuilder sb, Color c)
     {
-        ColorKind.Default => "59",
-        ColorKind.Basic or ColorKind.Indexed => $"58;5;{c.Index}",
-        _ => $"58;2;{c.R};{c.G};{c.B}",
-    };
+        if (c.Kind == ColorKind.Default)
+        {
+            Code(sb, 59);
+        }
+        else
+        {
+            ExtendedColorCode(sb, c, 58);
+        }
+    }
+
+    // 5;n for a palette entry, 2;r;g;b for the rest.
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private static void ExtendedColorCode(StringBuilder sb, Color c, int extended)
+    {
+        Code(sb, extended);
+        if (c.Kind is ColorKind.Basic or ColorKind.Indexed)
+        {
+            Code(sb, 5);
+            Code(sb, c.Index);
+        }
+        else
+        {
+            Code(sb, 2);
+            Code(sb, c.R);
+            Code(sb, c.G);
+            Code(sb, c.B);
+        }
+    }
 }
