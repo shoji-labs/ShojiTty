@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Roslyn.Utilities;
 
@@ -30,8 +31,8 @@ public sealed class ScreenChanges
     private PrintingModes _printing;
 
     // For finding a scroll: each row's hash now and before, and its length.
-    private int[] _now = [];
-    private int[] _before = [];
+    private ulong[] _now = [];
+    private ulong[] _before = [];
     private int[] _lengths = [];
 
     /// <summary>
@@ -122,6 +123,11 @@ public sealed class ScreenChanges
     private void DrawRow(ScreenSnapshot newer, int row, ReadOnlySpan<GridCell> shown)
     {
         var cells = newer.Row(row);
+        if (Same(cells, shown))
+        {
+            return;
+        }
+
         var length = LengthOf(cells);
         for (var column = 0; column < length; column++)
         {
@@ -186,6 +192,11 @@ public sealed class ScreenChanges
     [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
     private void Scroll(ScreenSnapshot newer)
     {
+        if (!HasSeveralChangedRows(newer))
+        {
+            return; // most often a character typed, for which nothing moves
+        }
+
         var (top, bottom, up) = FindScroll(newer);
         if (up == 0)
         {
@@ -226,6 +237,18 @@ public sealed class ScreenChanges
             region[..^moved].CopyTo(region[moved..]);
             region[..moved].Fill(blank);
         }
+    }
+
+    [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
+    private bool HasSeveralChangedRows(ScreenSnapshot newer)
+    {
+        var changed = 0;
+        for (var row = 0; row < newer.Rows && changed < 2; row++)
+        {
+            changed += Same(newer.Row(row), _shown.AsSpan(row * newer.Columns, newer.Columns)) ? 0 : 1;
+        }
+
+        return changed > 1;
     }
 
     // The scroll that saves most: a run of rows that are on the terminal
@@ -370,31 +393,24 @@ public sealed class ScreenChanges
     private static bool Same(in GridCell a, in GridCell b) => a.Code == b.Code && a.Width == b.Width && a.Attributes == b.Attributes;
 
     [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
-    private static bool Same(ReadOnlySpan<GridCell> a, ReadOnlySpan<GridCell> b)
-    {
-        for (var i = 0; i < a.Length; i++)
-        {
-            if (!Same(a[i], b[i]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    private static bool Same(ReadOnlySpan<GridCell> a, ReadOnlySpan<GridCell> b) =>
+        MemoryMarshal.AsBytes(a).SequenceEqual(MemoryMarshal.AsBytes(b)); // a cell has no padding
 
     // Two rows with one hash may differ: the scroll is then a poor one, and drawing puts it right.
     [PerformanceSensitive(ScreenModel.KeystrokeLatency)]
-    private static int HashOf(ReadOnlySpan<GridCell> cells)
+    private static ulong HashOf(ReadOnlySpan<GridCell> cells)
     {
-        var hash = new HashCode();
-        foreach (ref readonly var cell in cells)
+        // A polynomial over the cells' four words each. The factors are odd
+        // and otherwise arbitrary (xxHash64's primes).
+        const ulong first = 11400714785074694791, second = 14029467366897019727, third = 1609587929392839161, fourth = 9650029242287828579, next = 2870177450012600261;
+        var words = MemoryMarshal.Cast<GridCell, ulong>(cells);
+        ulong hash = 0;
+        for (; words.Length >= 4; words = words[4..])
         {
-            hash.Add(cell.Code);
-            hash.Add(cell.Attributes);
+            hash = (hash * next) + (words[0] * first) + (words[1] * second) + (words[2] * third) + (words[3] * fourth);
         }
 
-        return hash.ToHashCode();
+        return hash ^ (hash >> 32);
     }
 
     // Cells up to the last one that is not a default blank.
@@ -444,7 +460,7 @@ public sealed class ScreenChanges
     private void Resize(int cells, int rows)
     {
         _shown = new GridCell[cells];
-        (_now, _before, _lengths) = (new int[rows], new int[rows], new int[rows]);
+        (_now, _before, _lengths) = (new ulong[rows], new ulong[rows], new int[rows]);
     }
 
     private void GrowBytes(int length) => _bytes = new byte[Math.Max(length, _bytes.Length * 2)];

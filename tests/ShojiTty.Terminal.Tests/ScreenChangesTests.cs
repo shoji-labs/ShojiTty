@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace ShojiTty.Terminal.Tests;
@@ -17,6 +18,17 @@ public class ScreenChangesTests
     private static void Write(ScreenModel model, string output) => model.Write(Encoding.UTF8.GetBytes(output));
 
     private static string CursorTo(int row, int column) => $"{E}[{row + 1};{column + 1}H";
+
+    [Fact]
+    public void A_cell_has_no_padding_so_its_bytes_can_be_compared()
+    {
+        Assert.False(RuntimeHelpers.IsReferenceOrContainsReferences<GridCell>());
+        const int colours = 3, flags = 9; // of TextAttributes
+        var attributes = (colours * Unsafe.SizeOf<Color>()) + (flags * sizeof(bool));
+        Assert.Equal(attributes, Unsafe.SizeOf<TextAttributes>());
+        Assert.Equal(sizeof(int) + attributes + sizeof(int), Unsafe.SizeOf<GridCell>());
+        Assert.Equal(0, Unsafe.SizeOf<GridCell>() % sizeof(ulong));
+    }
 
     [Fact]
     public void Nothing_changed_sends_nothing()
